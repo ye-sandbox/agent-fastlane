@@ -7,15 +7,15 @@
 
 ## Active Task
 
-### [00.1] Bootstrap TypeScript CLI Package, Linting, and Vitest Harness
+### [01.1] Config Schema (`agent-fastlane.config.json`) & `init` Command (WXT/Vite/MV3 Auto-Detection)
 
-Initialize the Node.js `>=24` (Active LTS `26` target) / TypeScript 7.x pure ESM project structure for `agent-fastlane` (`bin`: `agent-fastlane` and `afl`) with strict typechecking, Biome linting, `zod` envelope validation, and hermetic Vitest scaffolding.
+Implement the `zod`-validated configuration schema (`agent-fastlane.config.json`), validated environment variable loader (`CWS_*`, `AMO_*`), and `init` subcommand with WXT/Vite/MV3 project auto-detection.
 
-- [ ] Create `package.json`, `.node-version`, `tsconfig.json`, `tsconfig.build.json`, `biome.json`, and `vitest.config.ts`
-- [ ] Create CLI entrypoint (`src/cli.ts`) with `--json` output envelope, credential scrubbing, and `--help` / `--version`
-- [ ] Add hermetic unit tests (`undici` `MockAgent` + `disableNetConnect()`) for CLI argument parsing and JSON envelope formatting
-- [ ] Update `.github/workflows/ci.yml` to run `typecheck`, `lint`, `test`, `build`, and `git diff --check` across Node `24` and `26`
-- [ ] Validate: `pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run build && git diff --check` and `stack-decisions` `audit.py .`
+- [ ] Define `zod` schemas for `agent-fastlane.config.json` and `CWS_*` / `AMO_*` environment variables (`src/config/`)
+- [ ] Implement WXT / Vite / MV3 extension project auto-detector (`src/init/`)
+- [ ] Wire `agent-fastlane init` into `src/cli.ts` with deterministic `--json` envelope and `--dry-run` support
+- [ ] Add hermetic unit tests covering config validation, env validation, and `init` detection across WXT, Vite, and plain MV3 fixtures
+- [ ] Validate: `pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run build && git diff --check`
 
 ---
 
@@ -25,13 +25,13 @@ Initialize the Node.js `>=24` (Active LTS `26` target) / TypeScript 7.x pure ESM
 
 | Task | Title | Commit(s) | Date |
 |---|---|---|---|
-| `[00.0]` | Initialize `ye-sandbox/agent-fastlane` repository documentation and contracts | *(pending)* | 2026-11-29 |
+| `[00.0]` | Initialize `ye-sandbox/agent-fastlane` repository documentation and contracts | `500d145` | 2026-11-29 |
+| `[00.1]` | Bootstrap TypeScript CLI Package, Linting, and Vitest Harness | `bc49473` | 2026-11-29 |
 
 ---
 
 ## Backlog (Upcoming, in priority order)
 
-- `[01.1]` Config Schema (`agent-fastlane.config.json`) & `init` Command (WXT/Vite/MV3 auto-detection)
 - `[01.2]` Preflight Engine (`preflight`): quality gates, `manifest.json` policy linter, Firefox `source-code.zip` audit, privacy URL check
 - `[02.1]` Chrome Web Store API v2 Adapter (`:upload`, `:fetchStatus`, `:publish`, `dry-run`, Service Account & OAuth2)
 - `[02.2]` Firefox AMO API v5 Adapter (direct HTTP + HS256 JWT with `source-code.zip`, `release_notes`, `approval_notes`)
