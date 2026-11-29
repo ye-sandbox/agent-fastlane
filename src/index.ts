@@ -125,6 +125,13 @@ export {
   type ValidatedEnv,
 } from "./config/index.js";
 export {
+  type RunDeployOptions,
+  runDeploy,
+  type StoreDeployFailure,
+  type StoreDeployOutcome,
+  type StoreDeploySuccess,
+} from "./deploy/index.js";
+export {
   type ActionRequired,
   ActionRequiredSchema,
   type CliCommand,
@@ -194,4 +201,11 @@ export {
   type TargetStore,
   type ZipEntryInfo,
 } from "./preflight/index.js";
+export {
+  type RunStatusOptions,
+  runStatus,
+  type StoreStatusFailure,
+  type StoreStatusOutcome,
+  type StoreStatusSuccess,
+} from "./status/index.js";
 export { DEFAULT_VERSION, readPackageVersion } from "./version.js";

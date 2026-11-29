@@ -34,9 +34,14 @@ describe("parseCliArgs", () => {
         "--stores",
         "chrome,firefox",
         "--dry-run",
+        "--publish",
         "--json",
         "--config",
         "./custom.json",
+        "--channel",
+        "unlisted",
+        "--deploy-percentage",
+        "25",
         "--release-notes",
         "Bug fixes",
         "--approval-notes",
@@ -48,11 +53,14 @@ describe("parseCliArgs", () => {
         command: "deploy",
         json: true,
         dryRun: true,
+        publish: true,
         force: false,
         store: "all",
         configPath: "./custom.json",
         releaseNotes: "Bug fixes",
         approvalNotes: "Build via pnpm build",
+        channel: "unlisted",
+        deployPercentage: 25,
       },
     });
 
@@ -89,6 +97,18 @@ describe("parseCliArgs", () => {
       kind: "error",
       json: true,
       errorCode: "INVALID_STORE_SCOPE",
+    });
+
+    expect(parseCliArgs(["deploy", "--channel", "beta", "--json"])).toMatchObject({
+      kind: "error",
+      json: true,
+      errorCode: "INVALID_ARGUMENTS",
+    });
+
+    expect(parseCliArgs(["deploy", "--deploy-percentage", "150", "--json"])).toMatchObject({
+      kind: "error",
+      json: true,
+      errorCode: "INVALID_DEPLOY_PERCENTAGE",
     });
   });
 });
@@ -128,21 +148,45 @@ describe("runCli", () => {
     expect(envelope.actionRequired).toBe("agent");
   });
 
-  it("emits deterministic NOT_IMPLEMENTED envelope for scaffolded subcommands", async () => {
-    const buf = createBufferIo();
-    const exitCode = await runCli(["deploy", "--stores", "chrome", "--dry-run", "--json"], buf.io);
+  it("emits structured CONFIG_NOT_FOUND envelope when deploy or status runs without config", async () => {
+    const deployBuf = createBufferIo();
+    const deployExit = await runCli(
+      ["deploy", "--stores", "chrome", "--dry-run", "--json"],
+      deployBuf.io,
+      "0.1.0",
+      "/tmp",
+    );
 
-    expect(exitCode).toBe(1);
-    const envelope = CliEnvelopeSchema.parse(JSON.parse(buf.getStdout()));
-    expect(envelope).toMatchObject({
+    expect(deployExit).toBe(1);
+    const deployEnvelope = CliEnvelopeSchema.parse(JSON.parse(deployBuf.getStdout()));
+    expect(deployEnvelope).toMatchObject({
       ok: false,
       command: "deploy",
       store: "chrome",
-      stage: "upload",
-      status: "NOT_IMPLEMENTED",
+      stage: "config",
+      status: "FAILED",
       actionRequired: "agent",
-      errorCode: "COMMAND_NOT_IMPLEMENTED",
-      details: { dryRun: true },
+      errorCode: "CONFIG_NOT_FOUND",
+    });
+
+    const statusBuf = createBufferIo();
+    const statusExit = await runCli(
+      ["status", "--stores", "firefox", "--json"],
+      statusBuf.io,
+      "0.1.0",
+      "/tmp",
+    );
+
+    expect(statusExit).toBe(1);
+    const statusEnvelope = CliEnvelopeSchema.parse(JSON.parse(statusBuf.getStdout()));
+    expect(statusEnvelope).toMatchObject({
+      ok: false,
+      command: "status",
+      store: "firefox",
+      stage: "config",
+      status: "FAILED",
+      actionRequired: "agent",
+      errorCode: "CONFIG_NOT_FOUND",
     });
   });
 

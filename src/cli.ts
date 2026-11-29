@@ -2,6 +2,8 @@
 import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { type FirefoxChannel, FirefoxChannelSchema } from "./config/schema.js";
+import { runDeploy } from "./deploy/run.js";
 import {
   type CliCommand,
   CliCommandSchema,
@@ -13,6 +15,7 @@ import {
 } from "./envelope.js";
 import { runInit } from "./init/run.js";
 import { runPreflight } from "./preflight/run.js";
+import { runStatus } from "./status/run.js";
 import { readPackageVersion } from "./version.js";
 
 export interface CliIo {
@@ -24,11 +27,14 @@ export interface ParsedCommandOptions {
   readonly command: CliCommand;
   readonly json: boolean;
   readonly dryRun: boolean;
+  readonly publish: boolean;
   readonly force: boolean;
   readonly store: StoreScope;
   readonly configPath: string | undefined;
   readonly releaseNotes: string | undefined;
   readonly approvalNotes: string | undefined;
+  readonly channel: FirefoxChannel | undefined;
+  readonly deployPercentage: number | undefined;
 }
 
 export type CliParseResult =
@@ -67,15 +73,18 @@ export function renderHelpText(version: string): string {
     "  status     Check review and publication status across configured stores",
     "",
     "Options:",
-    "  --json                    Emit deterministic single-line JSON envelope on stdout",
-    "  --stores <list>           Target stores: chrome, firefox, or chrome,firefox (default: all)",
-    "  --config <path>           Path to agent-fastlane.config.json",
-    "  --dry-run                 Validate and package without writing or publishing side effects",
-    "  --force                   Overwrite existing agent-fastlane.config.json during init",
-    "  --release-notes <text>    Release notes payload for store submission",
-    "  --approval-notes <text>   Reviewer approval notes (e.g. Firefox AMO review instructions)",
-    "  -h, --help                Show this help text",
-    "  -v, --version             Show CLI version",
+    "  --json                        Emit deterministic single-line JSON envelope on stdout",
+    "  --stores <list>               Target stores: chrome, firefox, or chrome,firefox (default: all)",
+    "  --config <path>               Path to agent-fastlane.config.json",
+    "  --dry-run                     Validate and preview without writing or publishing side effects",
+    "  --publish                     Explicitly submit uploaded packages for store publication",
+    "  --force                       Overwrite existing agent-fastlane.config.json during init",
+    "  --channel <listed|unlisted>   Override Firefox AMO distribution channel",
+    "  --deploy-percentage <1-100>   Staged rollout percentage for Chrome Web Store publish",
+    "  --release-notes <text>        Release notes payload for store submission",
+    "  --approval-notes <text>       Reviewer approval notes (e.g. Firefox AMO review instructions)",
+    "  -h, --help                    Show this help text",
+    "  -v, --version                 Show CLI version",
   ].join("\n");
 }
 
@@ -119,9 +128,12 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
         help: { type: "boolean", short: "h", default: false },
         version: { type: "boolean", short: "v", default: false },
         "dry-run": { type: "boolean", default: false },
+        publish: { type: "boolean", default: false },
         force: { type: "boolean", default: false },
         config: { type: "string" },
         stores: { type: "string" },
+        channel: { type: "string" },
+        "deploy-percentage": { type: "string" },
         "release-notes": { type: "string" },
         "approval-notes": { type: "string" },
       },
@@ -183,12 +195,50 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
     };
   }
 
+  const rawChannel = typeof parsed.values.channel === "string" ? parsed.values.channel : undefined;
+  let channel: FirefoxChannel | undefined;
+  if (rawChannel !== undefined) {
+    const channelResult = FirefoxChannelSchema.safeParse(rawChannel.trim().toLowerCase());
+    if (!channelResult.success) {
+      return {
+        kind: "error",
+        json,
+        command: commandResult.data,
+        errorCode: "INVALID_ARGUMENTS",
+        message: `Invalid --channel value "${rawChannel}". Expected "listed" or "unlisted".`,
+        nextStep: "Set --channel to either listed or unlisted.",
+      };
+    }
+    channel = channelResult.data;
+  }
+
+  const rawDeployPercentage =
+    typeof parsed.values["deploy-percentage"] === "string"
+      ? parsed.values["deploy-percentage"]
+      : undefined;
+  let deployPercentage: number | undefined;
+  if (rawDeployPercentage !== undefined) {
+    const parsedPercentage = Number(rawDeployPercentage.trim());
+    if (!Number.isFinite(parsedPercentage) || parsedPercentage <= 0 || parsedPercentage > 100) {
+      return {
+        kind: "error",
+        json,
+        command: commandResult.data,
+        errorCode: "INVALID_DEPLOY_PERCENTAGE",
+        message: `Invalid --deploy-percentage value "${rawDeployPercentage}". Expected a number between 1 and 100.`,
+        nextStep: "Set --deploy-percentage to a number between 1 and 100.",
+      };
+    }
+    deployPercentage = parsedPercentage;
+  }
+
   return {
     kind: "command",
     options: {
       command: commandResult.data,
       json,
       dryRun: Boolean(parsed.values["dry-run"]),
+      publish: Boolean(parsed.values.publish),
       force: Boolean(parsed.values.force),
       store,
       configPath: typeof parsed.values.config === "string" ? parsed.values.config : undefined,
@@ -200,6 +250,8 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
         typeof parsed.values["approval-notes"] === "string"
           ? parsed.values["approval-notes"]
           : undefined,
+      channel,
+      deployPercentage,
     },
   };
 }
@@ -321,27 +373,31 @@ export async function runCli(
     return envelope.ok ? 0 : 1;
   }
 
-  const envelope = createEnvelope({
-    ok: false,
-    command: options.command,
-    store: options.store,
-    stage: COMMAND_DEFAULT_STAGE[options.command],
-    status: "NOT_IMPLEMENTED",
-    actionRequired: "agent",
-    errorCode: "COMMAND_NOT_IMPLEMENTED",
-    nextStep: `Command "${options.command}" is scaffolded and scheduled for implementation in the upcoming roadmap task.`,
-    details: {
+  if (options.command === "deploy") {
+    const envelope = await runDeploy({
+      cwd,
+      store: options.store,
       dryRun: options.dryRun,
+      publish: options.publish,
       ...(options.configPath !== undefined ? { configPath: options.configPath } : {}),
-    },
-  });
-
-  if (options.json) {
-    io.stdout(`${formatEnvelopeJson(envelope)}\n`);
-  } else {
-    io.stderr(`[${envelope.status}] ${envelope.nextStep ?? ""}\n`);
+      ...(options.releaseNotes !== undefined ? { releaseNotes: options.releaseNotes } : {}),
+      ...(options.approvalNotes !== undefined ? { approvalNotes: options.approvalNotes } : {}),
+      ...(options.channel !== undefined ? { channel: options.channel } : {}),
+      ...(options.deployPercentage !== undefined
+        ? { deployPercentage: options.deployPercentage }
+        : {}),
+    });
+    emitEnvelope(envelope, options.json, io);
+    return envelope.ok ? 0 : 1;
   }
-  return 1;
+
+  const envelope = await runStatus({
+    cwd,
+    store: options.store,
+    ...(options.configPath !== undefined ? { configPath: options.configPath } : {}),
+  });
+  emitEnvelope(envelope, options.json, io);
+  return envelope.ok ? 0 : 1;
 }
 
 function isDirectExecution(): boolean {

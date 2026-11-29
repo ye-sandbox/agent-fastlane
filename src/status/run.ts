@@ -1,0 +1,409 @@
+import { resolve } from "node:path";
+import {
+  AmoAdapterError,
+  type AmoFetchStatusResult,
+  CwsAdapterError,
+  type CwsFetchStatusResult,
+  createAmoV5Client,
+  createCwsV2Client,
+} from "../adapters/index.js";
+import {
+  loadValidatedEnv,
+  resolveChromeCredentials,
+  resolveFirefoxCredentials,
+  type ValidatedEnv,
+} from "../config/env.js";
+import { loadConfig } from "../config/load.js";
+import type { ChromeStoreConfig, FirefoxStoreConfig } from "../config/schema.js";
+import {
+  type ActionRequired,
+  type CliEnvelope,
+  createEnvelope,
+  type LifecycleStage,
+  type StoreScope,
+  scrubString,
+} from "../envelope.js";
+import type { FetchLike } from "../http/client.js";
+import { resolveTargetStores, type TargetStore } from "../preflight/manifest.js";
+
+export interface RunStatusOptions {
+  readonly cwd: string;
+  readonly store: StoreScope;
+  readonly configPath?: string;
+  readonly dotenvPath?: string;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly fetchImpl?: FetchLike;
+  readonly sleep?: (ms: number) => Promise<void>;
+  readonly httpTimeoutMs?: number;
+  readonly nowMs?: () => number;
+  readonly cwsApiBaseUrl?: string;
+  readonly cwsOauthTokenUrl?: string;
+  readonly amoApiBaseUrl?: string;
+}
+
+export interface StoreStatusSuccess {
+  readonly ok: true;
+  readonly store: TargetStore;
+  readonly stage: "status";
+  readonly status: string;
+  readonly result: CwsFetchStatusResult | AmoFetchStatusResult;
+}
+
+export interface StoreStatusFailure {
+  readonly ok: false;
+  readonly store: TargetStore;
+  readonly stage: LifecycleStage;
+  readonly status: "FAILED";
+  readonly actionRequired: ActionRequired;
+  readonly errorCode: string;
+  readonly nextStep: string;
+  readonly statusCode?: number | null;
+  readonly details: Record<string, unknown>;
+}
+
+export type StoreStatusOutcome = StoreStatusSuccess | StoreStatusFailure;
+
+function buildStatusFailureEnvelope(params: {
+  readonly store: StoreScope;
+  readonly stage: LifecycleStage;
+  readonly status?: string;
+  readonly actionRequired: ActionRequired;
+  readonly errorCode: string;
+  readonly nextStep: string;
+  readonly details: Record<string, unknown>;
+}): CliEnvelope {
+  return createEnvelope({
+    ok: false,
+    command: "status",
+    store: params.store,
+    stage: params.stage,
+    status: params.status ?? "FAILED",
+    actionRequired: params.actionRequired,
+    errorCode: params.errorCode,
+    nextStep: params.nextStep,
+    details: params.details,
+  });
+}
+
+async function fetchChromeStatus(params: {
+  readonly storeConfig: ChromeStoreConfig;
+  readonly env: ValidatedEnv;
+  readonly options: RunStatusOptions;
+}): Promise<StoreStatusOutcome> {
+  const resolved = resolveChromeCredentials(params.env, params.storeConfig);
+  if (!resolved.ok) {
+    return {
+      ok: false,
+      store: "chrome",
+      stage: "config",
+      status: "FAILED",
+      actionRequired: resolved.actionRequired,
+      errorCode: resolved.errorCode,
+      nextStep: resolved.nextStep,
+      details: {
+        missingKeys: resolved.missingKeys,
+      },
+    };
+  }
+
+  try {
+    const client = createCwsV2Client({
+      credentials: resolved,
+      ...(params.options.cwsApiBaseUrl !== undefined
+        ? { apiBaseUrl: params.options.cwsApiBaseUrl }
+        : {}),
+      ...(params.options.cwsOauthTokenUrl !== undefined
+        ? { oauthTokenUrl: params.options.cwsOauthTokenUrl }
+        : {}),
+      ...(params.options.fetchImpl !== undefined ? { fetchImpl: params.options.fetchImpl } : {}),
+      ...(params.options.sleep !== undefined ? { sleep: params.options.sleep } : {}),
+      ...(params.options.httpTimeoutMs !== undefined
+        ? { timeoutMs: params.options.httpTimeoutMs }
+        : {}),
+      ...(params.options.nowMs !== undefined ? { nowMs: params.options.nowMs } : {}),
+    });
+
+    const result = await client.fetchStatus();
+    return {
+      ok: true,
+      store: "chrome",
+      stage: "status",
+      status: result.status,
+      result,
+    };
+  } catch (error) {
+    if (error instanceof CwsAdapterError) {
+      return {
+        ok: false,
+        store: "chrome",
+        stage: error.stage,
+        status: "FAILED",
+        actionRequired: error.actionRequired,
+        errorCode: error.code,
+        nextStep: error.nextStep,
+        statusCode: error.statusCode,
+        details: {
+          message: error.message,
+          ...error.details,
+        },
+      };
+    }
+
+    const message =
+      error instanceof Error ? scrubString(error.message) : "Chrome Web Store status check failed.";
+    return {
+      ok: false,
+      store: "chrome",
+      stage: "status",
+      status: "FAILED",
+      actionRequired: "agent",
+      errorCode: "CWS_STATUS_ERROR",
+      nextStep: "Inspect Chrome Web Store credentials and retry `agent-fastlane status`.",
+      details: { message },
+    };
+  }
+}
+
+async function fetchFirefoxStatus(params: {
+  readonly storeConfig: FirefoxStoreConfig;
+  readonly env: ValidatedEnv;
+  readonly options: RunStatusOptions;
+}): Promise<StoreStatusOutcome> {
+  const resolved = resolveFirefoxCredentials(params.env, params.storeConfig);
+  if (!resolved.ok) {
+    return {
+      ok: false,
+      store: "firefox",
+      stage: "config",
+      status: "FAILED",
+      actionRequired: resolved.actionRequired,
+      errorCode: resolved.errorCode,
+      nextStep: resolved.nextStep,
+      details: {
+        missingKeys: resolved.missingKeys,
+      },
+    };
+  }
+
+  try {
+    const client = createAmoV5Client({
+      credentials: resolved,
+      ...(params.options.amoApiBaseUrl !== undefined
+        ? { apiBaseUrl: params.options.amoApiBaseUrl }
+        : {}),
+      ...(params.options.fetchImpl !== undefined ? { fetchImpl: params.options.fetchImpl } : {}),
+      ...(params.options.sleep !== undefined ? { sleep: params.options.sleep } : {}),
+      ...(params.options.httpTimeoutMs !== undefined
+        ? { timeoutMs: params.options.httpTimeoutMs }
+        : {}),
+      ...(params.options.nowMs !== undefined ? { nowMs: params.options.nowMs } : {}),
+    });
+
+    const result = await client.fetchStatus();
+    return {
+      ok: true,
+      store: "firefox",
+      stage: "status",
+      status: result.status,
+      result,
+    };
+  } catch (error) {
+    if (error instanceof AmoAdapterError) {
+      return {
+        ok: false,
+        store: "firefox",
+        stage: error.stage,
+        status: "FAILED",
+        actionRequired: error.actionRequired,
+        errorCode: error.code,
+        nextStep: error.nextStep,
+        statusCode: error.statusCode,
+        details: {
+          message: error.message,
+          ...error.details,
+        },
+      };
+    }
+
+    const message =
+      error instanceof Error ? scrubString(error.message) : "Firefox AMO status check failed.";
+    return {
+      ok: false,
+      store: "firefox",
+      stage: "status",
+      status: "FAILED",
+      actionRequired: "agent",
+      errorCode: "AMO_STATUS_ERROR",
+      nextStep: "Inspect Firefox AMO credentials and retry `agent-fastlane status`.",
+      details: { message },
+    };
+  }
+}
+
+function summarizeStatusSuccess(outcomes: readonly StoreStatusSuccess[]): {
+  readonly status: string;
+  readonly nextStep: string | null;
+} {
+  if (outcomes.length === 1 && outcomes[0] !== undefined) {
+    const only = outcomes[0];
+    return {
+      status: only.status,
+      nextStep:
+        only.status === "PENDING_REVIEW"
+          ? "Submission is pending store review. Re-run `agent-fastlane status --json` later to check for approval."
+          : null,
+    };
+  }
+
+  const statuses = outcomes.map((o) => o.status);
+  if (statuses.every((s) => s === "PUBLISHED")) {
+    return { status: "PUBLISHED", nextStep: null };
+  }
+  if (statuses.some((s) => s === "PENDING_REVIEW")) {
+    return {
+      status: "PENDING_REVIEW",
+      nextStep:
+        "One or more store submissions are pending review. Re-run `agent-fastlane status --json` later.",
+    };
+  }
+  if (statuses.some((s) => s === "REJECTED")) {
+    return {
+      status: "REJECTED",
+      nextStep: "Inspect rejected store status details, fix policy/manifest issues, and re-deploy.",
+    };
+  }
+  return {
+    status: "OK",
+    nextStep: null,
+  };
+}
+
+export async function runStatus(options: RunStatusOptions): Promise<CliEnvelope> {
+  const loadedConfig = loadConfig({
+    cwd: options.cwd,
+    ...(options.configPath !== undefined ? { configPath: options.configPath } : {}),
+  });
+
+  if (!loadedConfig.ok) {
+    return buildStatusFailureEnvelope({
+      store: options.store,
+      stage: "config",
+      actionRequired: "agent",
+      errorCode: loadedConfig.errorCode,
+      nextStep: loadedConfig.nextStep,
+      details: {
+        configPath: loadedConfig.configPath,
+        message: loadedConfig.message,
+        issues: loadedConfig.issues,
+      },
+    });
+  }
+
+  const { config, configPath } = loadedConfig;
+  const dotenvPath = options.dotenvPath ?? resolve(options.cwd, ".env");
+
+  let validatedEnv: ValidatedEnv;
+  try {
+    validatedEnv = loadValidatedEnv({
+      dotenvPath,
+      ...(options.env !== undefined ? { env: options.env } : {}),
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error ? scrubString(error.message) : "Environment validation failed.";
+    return buildStatusFailureEnvelope({
+      store: options.store,
+      stage: "config",
+      actionRequired: "human",
+      errorCode: "ENV_VALIDATION_ERROR",
+      nextStep: "Fix invalid CWS_* or AMO_* values in .env or environment variables.",
+      details: {
+        configPath,
+        message,
+      },
+    });
+  }
+
+  const targetStores = resolveTargetStores(config, options.store);
+  if (targetStores.length === 0) {
+    return buildStatusFailureEnvelope({
+      store: options.store,
+      stage: "config",
+      actionRequired: "agent",
+      errorCode: "STORE_NOT_CONFIGURED",
+      nextStep: `No enabled store targets match --stores=${options.store} in ${configPath}.`,
+      details: {
+        configPath,
+      },
+    });
+  }
+
+  const storeOutcomes: Record<string, StoreStatusOutcome> = {};
+  const successes: StoreStatusSuccess[] = [];
+  const failures: StoreStatusFailure[] = [];
+
+  for (const targetStore of targetStores) {
+    let outcome: StoreStatusOutcome;
+    if (targetStore === "chrome" && config.stores.chrome !== undefined) {
+      outcome = await fetchChromeStatus({
+        storeConfig: config.stores.chrome,
+        env: validatedEnv,
+        options,
+      });
+    } else if (targetStore === "firefox" && config.stores.firefox !== undefined) {
+      outcome = await fetchFirefoxStatus({
+        storeConfig: config.stores.firefox,
+        env: validatedEnv,
+        options,
+      });
+    } else {
+      continue;
+    }
+
+    storeOutcomes[targetStore] = outcome;
+    if (outcome.ok) {
+      successes.push(outcome);
+    } else {
+      failures.push(outcome);
+    }
+  }
+
+  const primaryFailure = failures[0];
+  if (primaryFailure !== undefined) {
+    const partialFailure = successes.length > 0;
+    const anyHumanRequired = failures.some((failure) => failure.actionRequired === "human");
+    return buildStatusFailureEnvelope({
+      store: options.store,
+      stage: primaryFailure.stage,
+      status: partialFailure ? "PARTIAL_FAILURE" : "FAILED",
+      actionRequired: anyHumanRequired ? "human" : "agent",
+      errorCode: failures.length === 1 ? primaryFailure.errorCode : "MULTI_STORE_STATUS_FAILED",
+      nextStep:
+        failures.length === 1
+          ? primaryFailure.nextStep
+          : failures.map((f) => `[${f.store}] ${f.nextStep}`).join(" "),
+      details: {
+        configPath,
+        targetStores,
+        stores: storeOutcomes,
+      },
+    });
+  }
+
+  const summary = summarizeStatusSuccess(successes);
+  return createEnvelope({
+    ok: true,
+    command: "status",
+    store: options.store,
+    stage: "status",
+    status: summary.status,
+    actionRequired: "none",
+    errorCode: null,
+    nextStep: summary.nextStep,
+    details: {
+      configPath,
+      targetStores,
+      stores: storeOutcomes,
+    },
+  });
+}
