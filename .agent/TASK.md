@@ -7,14 +7,7 @@
 
 ## Active Task
 
-### [03.1] Author Agent `SKILL.md` & Validate End-to-End Against `zircon-extension`
-
-Create the portable AI agent skill (`skills/agent-fastlane/SKILL.md`) and validate the full `agent-fastlane` workflow (`init`, `preflight`, `deploy --dry-run`, `status`) against `zircon-extension`.
-
-- [ ] Author `skills/agent-fastlane/SKILL.md` covering preflight gating, `release-notes` / `approval-notes` synthesis, `--dry-run` verification, human confirmation before `--publish`, and `status` polling
-- [ ] Validate `agent-fastlane` end-to-end against `zircon-extension` (`init --dry-run`, `preflight --json`, `deploy --dry-run --json`) without mutating store listings
-- [ ] Verify all `--json` envelopes, secret scrubbing, and exit codes in the end-to-end run
-- [ ] Validate: `pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run build && git diff --check`
+*No active roadmap task — all MVP (`v0.1`) tasks are complete. Awaiting explicit human request for `[99.1]` release/tag or next backlog promotion.*
 
 ---
 
@@ -31,6 +24,7 @@ Create the portable AI agent skill (`skills/agent-fastlane/SKILL.md`) and valida
 | `[02.1]` | Chrome Web Store API v2 Adapter (`:upload`, `:fetchStatus`, `:publish`, `dry-run`, Service Account & OAuth2) | `5ffebd2` | 2026-11-29 |
 | `[02.2]` | Firefox AMO API v5 Adapter (`source-code.zip`, HS256 JWT, `listed`/`unlisted`, `release_notes`, `approval_notes`) | `b418593` | 2026-11-29 |
 | `[02.3]` | Unified `deploy` and `status` Commands with Structured `--json` Diagnostic Envelope | `a7d8dc8` | 2026-11-29 |
+| `[03.1]` | Author Agent `SKILL.md` & Validate End-to-End Against `zircon-extension` | `3134c1c` | 2026-11-29 |
 
 ---
 
