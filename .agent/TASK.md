@@ -7,15 +7,15 @@
 
 ## Active Task
 
-### [02.2] Firefox AMO API v5 Adapter (`source-code.zip`, HS256 JWT, `listed`/`unlisted`, `release_notes`, `approval_notes`)
+### [02.3] Unified `deploy` and `status` Commands with Structured `--json` Diagnostic Envelope
 
-Implement the Firefox Add-ons (AMO) API v5 adapter (`src/adapters/amo-v5.ts`) isolated from CLI/preflight logic using direct HTTP (`fetchWithRetry`) and `node:crypto` HS256 JWT signing without shelling out to `web-ext`.
+Wire the Chrome Web Store v2 and Firefox AMO v5 adapters into the CLI (`deploy` and `status` commands) behind preflight gating, `--dry-run` safety, and deterministic `--json` output envelopes.
 
-- [ ] Implement AMO v5 HS256 JWT token generation (`iss`, `jti`, `iat`, `exp`) via `node:crypto` using `AMO_API_KEY` and `AMO_API_SECRET`
-- [ ] Implement multipart `.zip` upload (`/api/v5/addons/upload/`), upload status polling, and version submission (`/api/v5/addons/addon/{addonId}/versions/` or create endpoint) with `listed`/`unlisted` channel support
-- [ ] Attach clean `source-code.zip` (`sourceArchivePath`) when `requiresSourceArchive` is enabled, plus `release_notes` and `approval_notes` payloads
-- [ ] Enforce `dry-run` safety (payload/JWT readiness without mutating store state) and scrub all AMO keys, secrets, and JWTs from errors and structured outputs
-- [ ] Add hermetic Vitest tests using `undici` `MockAgent` covering HS256 JWT, upload/polling, version creation with `source-code.zip` + notes, and error mapping
+- [ ] Implement `deploy` command (`src/deploy/` + `src/cli.ts`) orchestrating preflight checks, `--stores` filtering (`chrome`, `firefox`, `all`), `--dry-run` vs explicit `--publish`, and Chrome/Firefox upload + publish flows
+- [ ] Support `--release-notes` / `--approval-notes` flags (and `--channel` / `--deploy-percentage` overrides where applicable) with full secret scrubbing in `--json` output
+- [ ] Implement `status` command (`src/status/` + `src/cli.ts`) querying Chrome `:fetchStatus` and Firefox AMO addon status and emitting unified `--json` diagnostics
+- [ ] Ensure fail-fast exit codes and `actionRequired` (`agent` vs `human`) classification for `MISSING_FIRST_LISTING`, `MISSING_CREDENTIALS`, preflight failures, and store API errors
+- [ ] Add hermetic Vitest tests using `undici` `MockAgent` covering `deploy --dry-run`, `deploy --publish`, `status`, multi-store partial failures, and CLI `--json` contracts
 - [ ] Validate: `pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run build && git diff --check`
 
 ---
@@ -31,12 +31,12 @@ Implement the Firefox Add-ons (AMO) API v5 adapter (`src/adapters/amo-v5.ts`) is
 | `[01.1]` | Config Schema (`agent-fastlane.config.json`) & `init` Command (WXT/Vite/MV3 Auto-Detection) | `d036476` | 2026-11-29 |
 | `[01.2]` | Preflight Engine (`preflight`): Quality Gates, Manifest Linter, Source-Archive Audit & Privacy URL Check | `c5174a2` | 2026-11-29 |
 | `[02.1]` | Chrome Web Store API v2 Adapter (`:upload`, `:fetchStatus`, `:publish`, `dry-run`, Service Account & OAuth2) | `5ffebd2` | 2026-11-29 |
+| `[02.2]` | Firefox AMO API v5 Adapter (`source-code.zip`, HS256 JWT, `listed`/`unlisted`, `release_notes`, `approval_notes`) | `b418593` | 2026-11-29 |
 
 ---
 
 ## Backlog (Upcoming, in priority order)
 
-- `[02.3]` Unified `deploy` and `status` Commands with Structured `--json` Diagnostic Envelope
 - `[03.1]` Author Agent `SKILL.md` & Validate End-to-End Against `zircon-extension`
 
 ---
