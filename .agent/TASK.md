@@ -7,15 +7,13 @@
 
 ## Active Task
 
-### [02.3] Unified `deploy` and `status` Commands with Structured `--json` Diagnostic Envelope
+### [03.1] Author Agent `SKILL.md` & Validate End-to-End Against `zircon-extension`
 
-Wire the Chrome Web Store v2 and Firefox AMO v5 adapters into the CLI (`deploy` and `status` commands) behind preflight gating, `--dry-run` safety, and deterministic `--json` output envelopes.
+Create the portable AI agent skill (`skills/agent-fastlane/SKILL.md`) and validate the full `agent-fastlane` workflow (`init`, `preflight`, `deploy --dry-run`, `status`) against `zircon-extension`.
 
-- [ ] Implement `deploy` command (`src/deploy/` + `src/cli.ts`) orchestrating preflight checks, `--stores` filtering (`chrome`, `firefox`, `all`), `--dry-run` vs explicit `--publish`, and Chrome/Firefox upload + publish flows
-- [ ] Support `--release-notes` / `--approval-notes` flags (and `--channel` / `--deploy-percentage` overrides where applicable) with full secret scrubbing in `--json` output
-- [ ] Implement `status` command (`src/status/` + `src/cli.ts`) querying Chrome `:fetchStatus` and Firefox AMO addon status and emitting unified `--json` diagnostics
-- [ ] Ensure fail-fast exit codes and `actionRequired` (`agent` vs `human`) classification for `MISSING_FIRST_LISTING`, `MISSING_CREDENTIALS`, preflight failures, and store API errors
-- [ ] Add hermetic Vitest tests using `undici` `MockAgent` covering `deploy --dry-run`, `deploy --publish`, `status`, multi-store partial failures, and CLI `--json` contracts
+- [ ] Author `skills/agent-fastlane/SKILL.md` covering preflight gating, `release-notes` / `approval-notes` synthesis, `--dry-run` verification, human confirmation before `--publish`, and `status` polling
+- [ ] Validate `agent-fastlane` end-to-end against `zircon-extension` (`init --dry-run`, `preflight --json`, `deploy --dry-run --json`) without mutating store listings
+- [ ] Verify all `--json` envelopes, secret scrubbing, and exit codes in the end-to-end run
 - [ ] Validate: `pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run build && git diff --check`
 
 ---
@@ -32,12 +30,13 @@ Wire the Chrome Web Store v2 and Firefox AMO v5 adapters into the CLI (`deploy` 
 | `[01.2]` | Preflight Engine (`preflight`): Quality Gates, Manifest Linter, Source-Archive Audit & Privacy URL Check | `c5174a2` | 2026-11-29 |
 | `[02.1]` | Chrome Web Store API v2 Adapter (`:upload`, `:fetchStatus`, `:publish`, `dry-run`, Service Account & OAuth2) | `5ffebd2` | 2026-11-29 |
 | `[02.2]` | Firefox AMO API v5 Adapter (`source-code.zip`, HS256 JWT, `listed`/`unlisted`, `release_notes`, `approval_notes`) | `b418593` | 2026-11-29 |
+| `[02.3]` | Unified `deploy` and `status` Commands with Structured `--json` Diagnostic Envelope | `a7d8dc8` | 2026-11-29 |
 
 ---
 
 ## Backlog (Upcoming, in priority order)
 
-- `[03.1]` Author Agent `SKILL.md` & Validate End-to-End Against `zircon-extension`
+- (Empty — all planned MVP tasks promoted)
 
 ---
 
