@@ -1,0 +1,22 @@
+# Architecture — agent-fastlane
+
+`agent-fastlane` is structured around a deterministic core operated by AI agents via `--json` output and a portable `SKILL.md`.
+
+## Layered Design
+
+1. **CLI Layer (`src/cli.ts`)**
+   - Parses commands (`init`, `preflight`, `deploy`, `status`) and global flags (`--json`, `--config`, `--dry-run`).
+   - Guarantees a single structured JSON object on stdout when `--json` is enabled, with all credentials scrubbed.
+
+2. **Preflight & Policy Linter (`src/preflight/`)**
+   - Runs project quality gates (`typecheck`, `test`, `lint`, `build`).
+   - Audits built `manifest.json` files per store flavor (required icons, permissions, `externally_connectable` / host permissions).
+   - Verifies Firefox `source-code.zip` cleanliness (no `node_modules`, `.env`, or untracked secrets).
+   - Verifies privacy policy URLs return HTTP 200.
+
+3. **Store Adapters (`src/adapters/`)**
+   - **Chrome Web Store (`cws-v2.ts`):** Uses CWS API v2 (`:upload`, `:fetchStatus`, `:publish`) with OAuth2 refresh token or Service Account auth.
+   - **Firefox AMO (`amo-v5.ts`):** Uses AMO API v5 / `web-ext sign` with `--channel=listed|unlisted`, `--source-code`, `--release-notes`, and `--approval-notes`.
+
+4. **Agent Skill (`skills/agent-fastlane/SKILL.md`)**
+   - Guides AI agents through safe preflight checks, `release-notes` / `approval-notes` synthesis, `--dry-run` verification, human confirmation before production publish, and status polling.
