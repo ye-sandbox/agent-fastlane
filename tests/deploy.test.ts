@@ -486,4 +486,63 @@ describe("runDeploy", () => {
     expect(parsed.status).toBe("DRY_RUN_OK");
     expect(buf.getStdout()).not.toContain("dotenv-secret-cws");
   });
+
+  it("resolves glob artifactPath patterns like .output/*-chrome.zip and rejects ambiguous matches", async () => {
+    const dir = makeTempDir();
+    writeDeployFixture(dir, {
+      chromeExtensionId: "ext-abc",
+      firefoxAddonId: "zircon@ye-sandbox.dev",
+    });
+
+    const configPath = join(dir, DEFAULT_CONFIG_FILENAME);
+    const configWithGlobs = {
+      schemaVersion: 1,
+      name: "zircon-glob-test",
+      framework: "wxt",
+      packageManager: "pnpm",
+      qualityGates: {},
+      stores: {
+        chrome: {
+          enabled: true,
+          artifactPath: "dist/*chrome*.zip",
+          manifestPath: "dist/manifest.json",
+          publisherId: "pub-123",
+          extensionId: "ext-abc",
+          publishTarget: "default",
+        },
+        firefox: {
+          enabled: true,
+          artifactPath: "dist/*firefox*.zip",
+          manifestPath: "dist/manifest.json",
+          addonId: "zircon@ye-sandbox.dev",
+          channel: "listed",
+          requiresSourceArchive: true,
+          sourceArchivePath: "dist/source-code.zip",
+        },
+      },
+    };
+    writeFileSync(configPath, JSON.stringify(configWithGlobs, null, 2), "utf8");
+
+    const okEnvelope = await runDeploy({
+      cwd: dir,
+      store: "all",
+      dryRun: true,
+      publish: false,
+      env: createFullEnv(),
+    });
+    expect(okEnvelope.ok).toBe(true);
+    expect(okEnvelope.status).toBe("DRY_RUN_OK");
+
+    writeFileSync(join(dir, "dist", "extra-chrome.zip"), Buffer.from("PK\x05\x06"));
+    const ambiguousEnvelope = await runDeploy({
+      cwd: dir,
+      store: "chrome",
+      dryRun: true,
+      publish: false,
+      env: createFullEnv(),
+    });
+    expect(ambiguousEnvelope.ok).toBe(false);
+    expect(ambiguousEnvelope.errorCode).toBe("AMBIGUOUS_ARTIFACT");
+    expect(ambiguousEnvelope.actionRequired).toBe("agent");
+  });
 });

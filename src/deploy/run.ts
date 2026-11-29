@@ -1,3 +1,4 @@
+import { globSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   AmoAdapterError,
@@ -110,6 +111,63 @@ function validateDeployPercentage(value: number | undefined): string | null {
   return null;
 }
 
+const GLOB_PATTERN_CHARS = /[*?[\]{}]/;
+
+type ResolvedArtifactPath =
+  | { readonly ok: true; readonly path: string }
+  | {
+      readonly ok: false;
+      readonly errorCode: "AMBIGUOUS_ARTIFACT" | "ARTIFACT_NOT_FOUND";
+      readonly message: string;
+      readonly nextStep: string;
+      readonly matches: readonly string[];
+    };
+
+/** Resolves an artifact path, expanding glob patterns such as `.output/*-chrome.zip`. */
+function resolveArtifactPath(
+  cwd: string,
+  configuredPath: string,
+  store: TargetStore,
+): ResolvedArtifactPath {
+  const trimmed = configuredPath.trim();
+  if (!GLOB_PATTERN_CHARS.test(trimmed)) {
+    return { ok: true, path: resolve(cwd, trimmed) };
+  }
+
+  const matches = globSync(trimmed, { cwd })
+    .filter((entry) => {
+      try {
+        return statSync(resolve(cwd, entry)).isFile();
+      } catch {
+        return false;
+      }
+    })
+    .sort();
+
+  const firstMatch = matches[0];
+  if (firstMatch === undefined) {
+    return {
+      ok: false,
+      errorCode: "ARTIFACT_NOT_FOUND",
+      message: `No ${store} package matched glob "${configuredPath}".`,
+      nextStep: `Run the ${store} build/package command or update stores.${store}.artifactPath in agent-fastlane.config.json.`,
+      matches: [],
+    };
+  }
+
+  if (matches.length > 1) {
+    return {
+      ok: false,
+      errorCode: "AMBIGUOUS_ARTIFACT",
+      message: `Multiple ${store} packages (${matches.length}) matched glob "${configuredPath}": ${matches.join(", ")}.`,
+      nextStep: `Narrow stores.${store}.artifactPath in agent-fastlane.config.json so it matches a single archive.`,
+      matches,
+    };
+  }
+
+  return { ok: true, path: resolve(cwd, firstMatch) };
+}
+
 async function deployChromeStore(params: {
   readonly cwd: string;
   readonly storeConfig: ChromeStoreConfig;
@@ -149,9 +207,30 @@ async function deployChromeStore(params: {
       ...(params.options.nowMs !== undefined ? { nowMs: params.options.nowMs } : {}),
     });
 
-    const artifactPath = resolve(params.cwd, params.storeConfig.artifactPath);
+    const resolvedArtifact = resolveArtifactPath(
+      params.cwd,
+      params.storeConfig.artifactPath,
+      "chrome",
+    );
+    if (!resolvedArtifact.ok) {
+      return {
+        ok: false,
+        store: "chrome",
+        stage: "upload",
+        status: "FAILED",
+        actionRequired: "agent",
+        errorCode: resolvedArtifact.errorCode,
+        nextStep: resolvedArtifact.nextStep,
+        details: {
+          artifactPath: params.storeConfig.artifactPath,
+          matches: resolvedArtifact.matches,
+          message: resolvedArtifact.message,
+        },
+      };
+    }
+
     const uploadResult = await client.uploadPackage({
-      artifactPath,
+      artifactPath: resolvedArtifact.path,
       dryRun: params.options.dryRun,
       ...(params.options.pollIntervalMs !== undefined
         ? { pollIntervalMs: params.options.pollIntervalMs }
@@ -261,10 +340,31 @@ async function deployFirefoxStore(params: {
       ...(params.options.nowMs !== undefined ? { nowMs: params.options.nowMs } : {}),
     });
 
-    const artifactPath = resolve(params.cwd, params.storeConfig.artifactPath);
+    const resolvedArtifact = resolveArtifactPath(
+      params.cwd,
+      params.storeConfig.artifactPath,
+      "firefox",
+    );
+    if (!resolvedArtifact.ok) {
+      return {
+        ok: false,
+        store: "firefox",
+        stage: "upload",
+        status: "FAILED",
+        actionRequired: "agent",
+        errorCode: resolvedArtifact.errorCode,
+        nextStep: resolvedArtifact.nextStep,
+        details: {
+          artifactPath: params.storeConfig.artifactPath,
+          matches: resolvedArtifact.matches,
+          message: resolvedArtifact.message,
+        },
+      };
+    }
+
     const channel: FirefoxChannel = params.options.channel ?? params.storeConfig.channel;
     const uploadResult = await client.uploadPackage({
-      artifactPath,
+      artifactPath: resolvedArtifact.path,
       channel,
       dryRun: params.options.dryRun,
       ...(params.options.pollIntervalMs !== undefined
