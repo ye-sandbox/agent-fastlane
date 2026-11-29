@@ -5,11 +5,13 @@ import { parseArgs } from "node:util";
 import {
   type CliCommand,
   CliCommandSchema,
+  type CliEnvelope,
   createEnvelope,
   formatEnvelopeJson,
   type LifecycleStage,
   type StoreScope,
 } from "./envelope.js";
+import { runInit } from "./init/run.js";
 import { readPackageVersion } from "./version.js";
 
 export interface CliIo {
@@ -21,6 +23,7 @@ export interface ParsedCommandOptions {
   readonly command: CliCommand;
   readonly json: boolean;
   readonly dryRun: boolean;
+  readonly force: boolean;
   readonly store: StoreScope;
   readonly configPath: string | undefined;
   readonly releaseNotes: string | undefined;
@@ -66,7 +69,8 @@ export function renderHelpText(version: string): string {
     "  --json                    Emit deterministic single-line JSON envelope on stdout",
     "  --stores <list>           Target stores: chrome, firefox, or chrome,firefox (default: all)",
     "  --config <path>           Path to agent-fastlane.config.json",
-    "  --dry-run                 Validate and package without publishing to stores",
+    "  --dry-run                 Validate and package without writing or publishing side effects",
+    "  --force                   Overwrite existing agent-fastlane.config.json during init",
     "  --release-notes <text>    Release notes payload for store submission",
     "  --approval-notes <text>   Reviewer approval notes (e.g. Firefox AMO review instructions)",
     "  -h, --help                Show this help text",
@@ -114,6 +118,7 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
         help: { type: "boolean", short: "h", default: false },
         version: { type: "boolean", short: "v", default: false },
         "dry-run": { type: "boolean", default: false },
+        force: { type: "boolean", default: false },
         config: { type: "string" },
         stores: { type: "string" },
         "release-notes": { type: "string" },
@@ -183,6 +188,7 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
       command: commandResult.data,
       json,
       dryRun: Boolean(parsed.values["dry-run"]),
+      force: Boolean(parsed.values.force),
       store,
       configPath: typeof parsed.values.config === "string" ? parsed.values.config : undefined,
       releaseNotes:
@@ -197,6 +203,45 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
   };
 }
 
+function emitEnvelope(envelope: CliEnvelope, json: boolean, io: CliIo): void {
+  if (json) {
+    io.stdout(`${formatEnvelopeJson(envelope)}\n`);
+    return;
+  }
+
+  if (envelope.ok) {
+    const configPath =
+      typeof envelope.details.configPath === "string" ? envelope.details.configPath : undefined;
+    const framework =
+      typeof envelope.details.framework === "string" ? envelope.details.framework : undefined;
+    const header =
+      framework !== undefined && configPath !== undefined
+        ? `[${envelope.status}] Detected ${framework} project (${configPath})`
+        : `[${envelope.status}] ${envelope.command} completed`;
+    io.stdout(`${header}\n`);
+    if (Array.isArray(envelope.details.warnings)) {
+      for (const warning of envelope.details.warnings) {
+        if (typeof warning === "string") {
+          io.stdout(`Warning: ${warning}\n`);
+        }
+      }
+    }
+    if (envelope.nextStep !== null) {
+      io.stdout(`Next step: ${envelope.nextStep}\n`);
+    }
+    return;
+  }
+
+  const detailMessage =
+    typeof envelope.details.message === "string" ? envelope.details.message : undefined;
+  const summary = detailMessage ?? envelope.nextStep ?? envelope.status;
+  const codePrefix = envelope.errorCode !== null ? ` [${envelope.errorCode}]` : "";
+  io.stderr(`Error${codePrefix}: ${summary}\n`);
+  if (detailMessage !== undefined && envelope.nextStep !== null) {
+    io.stderr(`Next step: ${envelope.nextStep}\n`);
+  }
+}
+
 export function runCli(
   argv: readonly string[],
   io: CliIo = {
@@ -204,6 +249,7 @@ export function runCli(
     stderr: (chunk) => process.stderr.write(chunk),
   },
   version: string = readPackageVersion(),
+  cwd: string = process.cwd(),
 ): number {
   const parsed = parseCliArgs(argv);
 
@@ -245,18 +291,24 @@ export function runCli(
         message: parsed.message,
       },
     });
-    if (parsed.json) {
-      io.stdout(`${formatEnvelopeJson(envelope)}\n`);
-    } else {
-      io.stderr(`Error [${envelope.errorCode}]: ${parsed.message}\n`);
-      if (envelope.nextStep) {
-        io.stderr(`Next step: ${envelope.nextStep}\n`);
-      }
-    }
+    emitEnvelope(envelope, parsed.json, io);
     return 1;
   }
 
   const { options } = parsed;
+
+  if (options.command === "init") {
+    const envelope = runInit({
+      cwd,
+      store: options.store,
+      dryRun: options.dryRun,
+      force: options.force,
+      ...(options.configPath !== undefined ? { configPath: options.configPath } : {}),
+    });
+    emitEnvelope(envelope, options.json, io);
+    return envelope.ok ? 0 : 1;
+  }
+
   const envelope = createEnvelope({
     ok: false,
     command: options.command,

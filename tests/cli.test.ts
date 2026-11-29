@@ -48,11 +48,17 @@ describe("parseCliArgs", () => {
         command: "deploy",
         json: true,
         dryRun: true,
+        force: false,
         store: "all",
         configPath: "./custom.json",
         releaseNotes: "Bug fixes",
         approvalNotes: "Build via pnpm build",
       },
+    });
+
+    expect(parseCliArgs(["init", "--force", "--dry-run", "--json"])).toMatchObject({
+      kind: "command",
+      options: { command: "init", force: true, dryRun: true, json: true },
     });
 
     expect(parseCliArgs(["status", "--stores", "chrome"])).toMatchObject({
