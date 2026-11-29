@@ -1,0 +1,146 @@
+import { describe, expect, it } from "vitest";
+import { parseCliArgs, runCli } from "../src/cli.js";
+import { CliEnvelopeSchema } from "../src/envelope.js";
+
+function createBufferIo() {
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  return {
+    io: {
+      stdout: (chunk: string) => stdout.push(chunk),
+      stderr: (chunk: string) => stderr.push(chunk),
+    },
+    getStdout: () => stdout.join(""),
+    getStderr: () => stderr.join(""),
+  };
+}
+
+describe("parseCliArgs", () => {
+  it("parses --help and empty argv as help", () => {
+    expect(parseCliArgs([])).toEqual({ kind: "help", json: false });
+    expect(parseCliArgs(["--help"])).toEqual({ kind: "help", json: false });
+    expect(parseCliArgs(["-h", "--json"])).toEqual({ kind: "help", json: true });
+  });
+
+  it("parses --version and -v", () => {
+    expect(parseCliArgs(["--version"])).toEqual({ kind: "version", json: false });
+    expect(parseCliArgs(["-v", "--json"])).toEqual({ kind: "version", json: true });
+  });
+
+  it("parses valid subcommands and store scopes", () => {
+    expect(
+      parseCliArgs([
+        "deploy",
+        "--stores",
+        "chrome,firefox",
+        "--dry-run",
+        "--json",
+        "--config",
+        "./custom.json",
+        "--release-notes",
+        "Bug fixes",
+        "--approval-notes",
+        "Build via pnpm build",
+      ]),
+    ).toEqual({
+      kind: "command",
+      options: {
+        command: "deploy",
+        json: true,
+        dryRun: true,
+        store: "all",
+        configPath: "./custom.json",
+        releaseNotes: "Bug fixes",
+        approvalNotes: "Build via pnpm build",
+      },
+    });
+
+    expect(parseCliArgs(["status", "--stores", "chrome"])).toMatchObject({
+      kind: "command",
+      options: { command: "status", store: "chrome" },
+    });
+
+    expect(parseCliArgs(["preflight", "--stores", "firefox"])).toMatchObject({
+      kind: "command",
+      options: { command: "preflight", store: "firefox" },
+    });
+  });
+
+  it("returns structured errors on unknown commands, flags, or store scopes", () => {
+    expect(parseCliArgs(["shipit", "--json"])).toMatchObject({
+      kind: "error",
+      json: true,
+      errorCode: "UNKNOWN_COMMAND",
+    });
+
+    expect(parseCliArgs(["deploy", "--bogus-flag", "--json"])).toMatchObject({
+      kind: "error",
+      json: true,
+      errorCode: "INVALID_ARGUMENTS",
+    });
+
+    expect(parseCliArgs(["deploy", "--stores", "safari", "--json"])).toMatchObject({
+      kind: "error",
+      json: true,
+      errorCode: "INVALID_STORE_SCOPE",
+    });
+  });
+});
+
+describe("runCli", () => {
+  it("prints help text and exits 0", () => {
+    const buf = createBufferIo();
+    const exitCode = runCli(["--help"], buf.io, "0.1.0");
+
+    expect(exitCode).toBe(0);
+    expect(buf.getStdout()).toContain("agent-fastlane (afl) v0.1.0");
+    expect(buf.getStderr()).toBe("");
+  });
+
+  it("prints version in plain and --json modes", () => {
+    const plain = createBufferIo();
+    expect(runCli(["--version"], plain.io, "0.1.0")).toBe(0);
+    expect(plain.getStdout()).toBe("0.1.0\n");
+
+    const json = createBufferIo();
+    expect(runCli(["--version", "--json"], json.io, "0.1.0")).toBe(0);
+    expect(JSON.parse(json.getStdout())).toEqual({ ok: true, version: "0.1.0" });
+  });
+
+  it("emits a valid single-line JSON envelope on unknown flag with --json", () => {
+    const buf = createBufferIo();
+    const exitCode = runCli(["deploy", "--unknown-flag", "--json"], buf.io, "0.1.0");
+
+    expect(exitCode).toBe(1);
+    expect(buf.getStderr()).toBe("");
+    const lines = buf.getStdout().trim().split("\n");
+    expect(lines).toHaveLength(1);
+
+    const envelope = CliEnvelopeSchema.parse(JSON.parse(lines[0] ?? ""));
+    expect(envelope.ok).toBe(false);
+    expect(envelope.errorCode).toBe("INVALID_ARGUMENTS");
+    expect(envelope.actionRequired).toBe("agent");
+  });
+
+  it("emits deterministic NOT_IMPLEMENTED envelope for scaffolded subcommands", () => {
+    const buf = createBufferIo();
+    const exitCode = runCli(["preflight", "--stores", "chrome", "--dry-run", "--json"], buf.io);
+
+    expect(exitCode).toBe(1);
+    const envelope = CliEnvelopeSchema.parse(JSON.parse(buf.getStdout()));
+    expect(envelope).toMatchObject({
+      ok: false,
+      command: "preflight",
+      store: "chrome",
+      stage: "preflight",
+      status: "NOT_IMPLEMENTED",
+      actionRequired: "agent",
+      errorCode: "COMMAND_NOT_IMPLEMENTED",
+      details: { dryRun: true },
+    });
+  });
+
+  it("enforces hermetic networking by blocking outbound fetch calls", async () => {
+    await expect(fetch("https://chromewebstore.googleapis.com/v2/health")).rejects.toThrow();
+  });
+});

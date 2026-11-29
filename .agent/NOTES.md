@@ -28,7 +28,14 @@ Every command (`init`, `preflight`, `deploy`, `status`) MUST support `--json` an
 | Store | API / Tooling | Key Invariants |
 |---|---|---|
 | **Chrome Web Store** | CWS API v2 (`https://chromewebstore.googleapis.com/v2/`) | Cannot create initial listing via API; first upload must happen in Chrome Developer Dashboard to obtain `publisherId` + `extensionId`. Supports `:upload`, `:fetchStatus`, `:publish`. |
-| **Firefox Add-ons (AMO)** | AMO API v5 / `web-ext sign` | Bundled/compiled extensions (Vite, WXT, Svelte, TS) MUST attach a clean `source-code.zip` (`--source-code`) excluding `node_modules`, `.env`, and build artifacts. Supports `listed` and `unlisted` channels. |
+| **Firefox Add-ons (AMO)** | AMO API v5 (`https://addons.mozilla.org/api/v5/`) over native `fetch` + HS256 JWT (`node:crypto`) | Bundled/compiled extensions (Vite, WXT, Svelte, TS) MUST attach a clean `source-code.zip` excluding `node_modules`, `.env`, and build artifacts. Supports `listed` and `unlisted` channels without requiring `web-ext`. |
+
+### HTTP, Validation & Testing Contracts
+
+- **HTTP Client:** Native `fetch` (`undici`) only (prohibited: `axios`, `node-fetch`, `isomorphic-fetch`). Every external request MUST enforce explicit timeouts (`5–30 s`) and bounded retries (max 3 attempts, full jitter, honoring `Retry-After`, idempotent calls only, never retrying `4xx` except `408`/`429`).
+- **Config & Env Validation:** Validate `agent-fastlane.config.json` and `process.env` (`CWS_*`, `AMO_*`) via `zod` schemas; never access unvalidated `process.env`.
+- **Timestamps:** Always serialize timestamps in UTC (`new Date().toISOString()`).
+- **Hermetic Tests:** Vitest setup MUST install `undici` `MockAgent` with `disableNetConnect()` so accidental outbound HTTP calls fail immediately.
 
 ### Credential & Security Boundaries
 

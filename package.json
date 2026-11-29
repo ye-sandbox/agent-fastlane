@@ -1,0 +1,47 @@
+{
+  "name": "agent-fastlane",
+  "version": "0.1.0",
+  "description": "AI-first Fastlane CLI and Agent Skill for automated web extension validation, packaging, and store submissions (Chrome Web Store API v2 & Firefox AMO API v5).",
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@12.16.1",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "agent-fastlane": "./dist/cli.js",
+    "afl": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "skills",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "prepack": "pnpm run build"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.9",
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "undici": "^8.14.0",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,105 @@
+import { z } from "zod";
+
+export const CliCommandSchema = z.enum(["init", "preflight", "deploy", "status"]);
+export type CliCommand = z.infer<typeof CliCommandSchema>;
+
+export const StoreScopeSchema = z.enum(["chrome", "firefox", "all"]);
+export type StoreScope = z.infer<typeof StoreScopeSchema>;
+
+export const LifecycleStageSchema = z.enum(["config", "preflight", "upload", "publish", "status"]);
+export type LifecycleStage = z.infer<typeof LifecycleStageSchema>;
+
+export const ActionRequiredSchema = z.enum(["none", "agent", "human"]);
+export type ActionRequired = z.infer<typeof ActionRequiredSchema>;
+
+export const CliEnvelopeSchema = z.object({
+  ok: z.boolean(),
+  command: CliCommandSchema,
+  store: StoreScopeSchema,
+  stage: LifecycleStageSchema,
+  status: z.string().min(1),
+  actionRequired: ActionRequiredSchema,
+  errorCode: z.string().min(1).nullable(),
+  nextStep: z.string().min(1).nullable(),
+  details: z.record(z.string(), z.unknown()),
+});
+
+export type CliEnvelope = z.infer<typeof CliEnvelopeSchema>;
+
+const REDACTED = "[REDACTED]";
+
+const SENSITIVE_KEY_PATTERN =
+  /(token|secret|password|passwd|authorization|api[-_]?key|private[-_]?key|credential|cookie|jwt|service[-_]?account)/i;
+
+const SECRET_VALUE_PATTERNS: readonly RegExp[] = [
+  // Bearer / Basic auth headers
+  /\b(Bearer|Basic)\s+[A-Za-z0-9\-._~+/]+=*/gi,
+  // JWT tokens (header.payload.signature)
+  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
+  // Inline key=value / key: value secrets for CWS_ / AMO_ / generic tokens
+  /\b((?:CWS|AMO)_[A-Z0-9_]*(?:SECRET|TOKEN|KEY|JSON))\s*[:=]\s*[^\s,'"]+/gi,
+  // PEM private key blocks
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
+];
+
+export function scrubString(input: string): string {
+  let result = input;
+  for (const pattern of SECRET_VALUE_PATTERNS) {
+    result = result.replace(pattern, (_match, prefix: string | undefined) => {
+      if (prefix && /^(?:Bearer|Basic)$/i.test(prefix)) {
+        return `${prefix} ${REDACTED}`;
+      }
+      if (prefix && /^(?:CWS|AMO)_/i.test(prefix)) {
+        return `${prefix}=${REDACTED}`;
+      }
+      return REDACTED;
+    });
+  }
+  return result;
+}
+
+export function scrubSecrets(value: unknown, seen = new WeakSet<object>()): unknown {
+  if (typeof value === "string") {
+    return scrubString(value);
+  }
+  if (value === null || typeof value !== "object") {
+    return value;
+  }
+  if (seen.has(value)) {
+    return "[CIRCULAR]";
+  }
+  seen.add(value);
+
+  if (Array.isArray(value)) {
+    return value.map((item) => scrubSecrets(item, seen));
+  }
+
+  const sanitized: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (SENSITIVE_KEY_PATTERN.test(key)) {
+      sanitized[key] = REDACTED;
+    } else {
+      sanitized[key] = scrubSecrets(entry, seen);
+    }
+  }
+  return sanitized;
+}
+
+export function createEnvelope(input: CliEnvelope): CliEnvelope {
+  const scrubbedDetails = scrubSecrets(input.details);
+  const parsed = CliEnvelopeSchema.parse({
+    ...input,
+    nextStep: input.nextStep === null ? null : scrubString(input.nextStep),
+    details:
+      typeof scrubbedDetails === "object" &&
+      scrubbedDetails !== null &&
+      !Array.isArray(scrubbedDetails)
+        ? scrubbedDetails
+        : {},
+  });
+  return parsed;
+}
+
+export function formatEnvelopeJson(envelope: CliEnvelope): string {
+  return JSON.stringify(createEnvelope(envelope));
+}

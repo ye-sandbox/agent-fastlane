@@ -9,13 +9,13 @@
 
 ### [00.1] Bootstrap TypeScript CLI Package, Linting, and Vitest Harness
 
-Initialize the Node.js 20+ / TypeScript 5.x ESM project structure for `agent-fastlane` (`bin`: `agent-fastlane` and `afl`) with strict typechecking, linting, and unit test scaffolding.
+Initialize the Node.js `>=24` (Active LTS `26` target) / TypeScript 7.x pure ESM project structure for `agent-fastlane` (`bin`: `agent-fastlane` and `afl`) with strict typechecking, Biome linting, `zod` envelope validation, and hermetic Vitest scaffolding.
 
-- [ ] Create `package.json`, `tsconfig.json`, linter config, and `vitest.config.ts`
-- [ ] Create CLI entrypoint (`src/cli.ts`) with `--json` output envelope and `--help` / `--version`
-- [ ] Add initial unit tests for CLI argument parsing and JSON envelope formatting
-- [ ] Update `.github/workflows/ci.yml` to run `typecheck`, `lint`, `test`, and `git diff --check`
-- [ ] Validate: `pnpm run typecheck && pnpm run lint && pnpm run test && git diff --check`
+- [ ] Create `package.json`, `.node-version`, `tsconfig.json`, `tsconfig.build.json`, `biome.json`, and `vitest.config.ts`
+- [ ] Create CLI entrypoint (`src/cli.ts`) with `--json` output envelope, credential scrubbing, and `--help` / `--version`
+- [ ] Add hermetic unit tests (`undici` `MockAgent` + `disableNetConnect()`) for CLI argument parsing and JSON envelope formatting
+- [ ] Update `.github/workflows/ci.yml` to run `typecheck`, `lint`, `test`, `build`, and `git diff --check` across Node `24` and `26`
+- [ ] Validate: `pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run build && git diff --check` and `stack-decisions` `audit.py .`
 
 ---
 
@@ -34,7 +34,7 @@ Initialize the Node.js 20+ / TypeScript 5.x ESM project structure for `agent-fas
 - `[01.1]` Config Schema (`agent-fastlane.config.json`) & `init` Command (WXT/Vite/MV3 auto-detection)
 - `[01.2]` Preflight Engine (`preflight`): quality gates, `manifest.json` policy linter, Firefox `source-code.zip` audit, privacy URL check
 - `[02.1]` Chrome Web Store API v2 Adapter (`:upload`, `:fetchStatus`, `:publish`, `dry-run`, Service Account & OAuth2)
-- `[02.2]` Firefox AMO API v5 Adapter (`web-ext sign` / AMO v5 API with `--source-code`, `--release-notes`, `--approval-notes`)
+- `[02.2]` Firefox AMO API v5 Adapter (direct HTTP + HS256 JWT with `source-code.zip`, `release_notes`, `approval_notes`)
 - `[02.3]` Unified `deploy` and `status` Commands with Structured `--json` Diagnostic Envelope
 - `[03.1]` Author Agent `SKILL.md` & Validate End-to-End Against `zircon-extension`
 

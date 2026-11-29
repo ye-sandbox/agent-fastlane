@@ -56,9 +56,11 @@ If an automated command (`test`, `typecheck`, `lint`, `build`) fails **3 consecu
 
 ## 5. Stack & Environment
 
-- **Runtime / Package Manager:** Node.js 20+, `pnpm`.
-- **Language:** TypeScript 5.x (strict mode, ESM).
-- **Test Suite:** Vitest (all Chrome Web Store / AMO network calls and filesystem side effects mocked in unit tests).
+- **Runtime / Package Manager:** Node.js `>=24` (compatibility floor; Active LTS `26` tested in CI), `pnpm`.
+- **Language:** TypeScript 7.x (strict mode, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `erasableSyntaxOnly`, pure ESM).
+- **Linter & Formatter:** Biome (`biome check .`).
+- **Validation & HTTP:** `zod` for config/env/CLI schemas (never unvalidated `process.env`); native `fetch` (`undici`) with explicit timeouts and bounded retries (prohibited: `axios`, `node-fetch`).
+- **Test Suite:** Vitest with hermetic socket blocking (`undici` `MockAgent` + `disableNetConnect()`; all Chrome Web Store / AMO network calls and filesystem side effects mocked).
 - **Primary Interface:** CLI (`agent-fastlane` / alias `afl`) with deterministic `--json` output + `SKILL.md` for AI agents. Optional thin MCP wrapper planned post-MVP.
 
 ---
