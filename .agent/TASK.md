@@ -7,15 +7,15 @@
 
 ## Active Task
 
-### [02.1] Chrome Web Store API v2 Adapter (`:upload`, `:fetchStatus`, `:publish`, `dry-run`, Service Account & OAuth2)
+### [02.2] Firefox AMO API v5 Adapter (`source-code.zip`, HS256 JWT, `listed`/`unlisted`, `release_notes`, `approval_notes`)
 
-Implement the Chrome Web Store API v2 adapter (`src/adapters/cws-v2.ts`) isolated from CLI/preflight logic using the shared resilient HTTP client and `node:crypto`.
+Implement the Firefox Add-ons (AMO) API v5 adapter (`src/adapters/amo-v5.ts`) isolated from CLI/preflight logic using direct HTTP (`fetchWithRetry`) and `node:crypto` HS256 JWT signing without shelling out to `web-ext`.
 
-- [ ] Implement Chrome authentication providers (OAuth2 refresh-token exchange and Service Account RS256 JWT via `node:crypto`)
-- [ ] Implement CWS API v2 `:upload` (`.zip` package upload), `:fetchStatus` (polling/status normalization), and `:publish` (`default` / `trustedTesters`)
-- [ ] Enforce `dry-run` safety (build/validate payload and auth readiness without mutating store state) and fail-fast `MISSING_FIRST_LISTING` guard
-- [ ] Scrub all tokens, secrets, and authorization headers from adapter errors and structured outputs
-- [ ] Add hermetic Vitest tests using `undici` `MockAgent` covering OAuth2, Service Account JWT, `:upload`, `:fetchStatus`, `:publish`, and error mapping
+- [ ] Implement AMO v5 HS256 JWT token generation (`iss`, `jti`, `iat`, `exp`) via `node:crypto` using `AMO_API_KEY` and `AMO_API_SECRET`
+- [ ] Implement multipart `.zip` upload (`/api/v5/addons/upload/`), upload status polling, and version submission (`/api/v5/addons/addon/{addonId}/versions/` or create endpoint) with `listed`/`unlisted` channel support
+- [ ] Attach clean `source-code.zip` (`sourceArchivePath`) when `requiresSourceArchive` is enabled, plus `release_notes` and `approval_notes` payloads
+- [ ] Enforce `dry-run` safety (payload/JWT readiness without mutating store state) and scrub all AMO keys, secrets, and JWTs from errors and structured outputs
+- [ ] Add hermetic Vitest tests using `undici` `MockAgent` covering HS256 JWT, upload/polling, version creation with `source-code.zip` + notes, and error mapping
 - [ ] Validate: `pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run build && git diff --check`
 
 ---
@@ -30,12 +30,12 @@ Implement the Chrome Web Store API v2 adapter (`src/adapters/cws-v2.ts`) isolate
 | `[00.1]` | Bootstrap TypeScript CLI Package, Linting, and Vitest Harness | `bc49473` | 2026-11-29 |
 | `[01.1]` | Config Schema (`agent-fastlane.config.json`) & `init` Command (WXT/Vite/MV3 Auto-Detection) | `d036476` | 2026-11-29 |
 | `[01.2]` | Preflight Engine (`preflight`): Quality Gates, Manifest Linter, Source-Archive Audit & Privacy URL Check | `c5174a2` | 2026-11-29 |
+| `[02.1]` | Chrome Web Store API v2 Adapter (`:upload`, `:fetchStatus`, `:publish`, `dry-run`, Service Account & OAuth2) | `5ffebd2` | 2026-11-29 |
 
 ---
 
 ## Backlog (Upcoming, in priority order)
 
-- `[02.2]` Firefox AMO API v5 Adapter (direct HTTP + HS256 JWT with `source-code.zip`, `release_notes`, `approval_notes`)
 - `[02.3]` Unified `deploy` and `status` Commands with Structured `--json` Diagnostic Envelope
 - `[03.1]` Author Agent `SKILL.md` & Validate End-to-End Against `zircon-extension`
 
