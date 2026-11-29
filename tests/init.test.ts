@@ -185,13 +185,13 @@ describe("detectExtensionProject", () => {
 });
 
 describe("runInit & CLI init wiring", () => {
-  it("supports --dry-run without writing agent-fastlane.config.json to disk", () => {
+  it("supports --dry-run without writing agent-fastlane.config.json to disk", async () => {
     const dir = makeTempDir();
     writeFileSync(join(dir, "wxt.config.ts"), "export default {};\n", "utf8");
     writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "dry-run-ext" }), "utf8");
 
     const buf = createBufferIo();
-    const exitCode = runCli(["init", "--dry-run", "--json"], buf.io, "0.1.0", dir);
+    const exitCode = await runCli(["init", "--dry-run", "--json"], buf.io, "0.1.0", dir);
 
     expect(exitCode).toBe(0);
     expect(buf.getStderr()).toBe("");
@@ -216,7 +216,7 @@ describe("runInit & CLI init wiring", () => {
     });
   });
 
-  it("writes validated agent-fastlane.config.json and refuses overwrite unless --force is set", () => {
+  it("writes validated agent-fastlane.config.json and refuses overwrite unless --force is set", async () => {
     const dir = makeTempDir();
     writeFileSync(
       join(dir, "manifest.json"),
@@ -225,7 +225,7 @@ describe("runInit & CLI init wiring", () => {
     );
 
     const first = createBufferIo();
-    expect(runCli(["init", "--stores", "firefox", "--json"], first.io, "0.1.0", dir)).toBe(0);
+    expect(await runCli(["init", "--stores", "firefox", "--json"], first.io, "0.1.0", dir)).toBe(0);
 
     const firstEnvelope = CliEnvelopeSchema.parse(JSON.parse(first.getStdout()));
     expect(firstEnvelope.ok).toBe(true);
@@ -242,7 +242,7 @@ describe("runInit & CLI init wiring", () => {
 
     // Second run without --force must fail fast with CONFIG_ALREADY_EXISTS
     const collision = createBufferIo();
-    expect(runCli(["init", "--json"], collision.io, "0.1.0", dir)).toBe(1);
+    expect(await runCli(["init", "--json"], collision.io, "0.1.0", dir)).toBe(1);
     const collisionEnvelope = CliEnvelopeSchema.parse(JSON.parse(collision.getStdout()));
     expect(collisionEnvelope).toMatchObject({
       ok: false,
@@ -255,7 +255,7 @@ describe("runInit & CLI init wiring", () => {
 
     // With --force, overwrites cleanly
     const forced = createBufferIo();
-    expect(runCli(["init", "--force", "--json"], forced.io, "0.1.0", dir)).toBe(0);
+    expect(await runCli(["init", "--force", "--json"], forced.io, "0.1.0", dir)).toBe(0);
     const forcedEnvelope = CliEnvelopeSchema.parse(JSON.parse(forced.getStdout()));
     expect(forcedEnvelope.ok).toBe(true);
     expect(forcedEnvelope.details.overwritten).toBe(true);
@@ -266,12 +266,17 @@ describe("runInit & CLI init wiring", () => {
     expect(parsedConfig.stores.firefox).toBeDefined();
   });
 
-  it("supports custom --config path and plain-text output mode", () => {
+  it("supports custom --config path and plain-text output mode", async () => {
     const dir = makeTempDir();
     writeFileSync(join(dir, "vite.config.mjs"), "export default {};\n", "utf8");
 
     const buf = createBufferIo();
-    const exitCode = runCli(["init", "--config", "config/custom-afl.json"], buf.io, "0.1.0", dir);
+    const exitCode = await runCli(
+      ["init", "--config", "config/custom-afl.json"],
+      buf.io,
+      "0.1.0",
+      dir,
+    );
 
     expect(exitCode).toBe(0);
     expect(buf.getStderr()).toBe("");

@@ -94,28 +94,28 @@ describe("parseCliArgs", () => {
 });
 
 describe("runCli", () => {
-  it("prints help text and exits 0", () => {
+  it("prints help text and exits 0", async () => {
     const buf = createBufferIo();
-    const exitCode = runCli(["--help"], buf.io, "0.1.0");
+    const exitCode = await runCli(["--help"], buf.io, "0.1.0");
 
     expect(exitCode).toBe(0);
     expect(buf.getStdout()).toContain("agent-fastlane (afl) v0.1.0");
     expect(buf.getStderr()).toBe("");
   });
 
-  it("prints version in plain and --json modes", () => {
+  it("prints version in plain and --json modes", async () => {
     const plain = createBufferIo();
-    expect(runCli(["--version"], plain.io, "0.1.0")).toBe(0);
+    expect(await runCli(["--version"], plain.io, "0.1.0")).toBe(0);
     expect(plain.getStdout()).toBe("0.1.0\n");
 
     const json = createBufferIo();
-    expect(runCli(["--version", "--json"], json.io, "0.1.0")).toBe(0);
+    expect(await runCli(["--version", "--json"], json.io, "0.1.0")).toBe(0);
     expect(JSON.parse(json.getStdout())).toEqual({ ok: true, version: "0.1.0" });
   });
 
-  it("emits a valid single-line JSON envelope on unknown flag with --json", () => {
+  it("emits a valid single-line JSON envelope on unknown flag with --json", async () => {
     const buf = createBufferIo();
-    const exitCode = runCli(["deploy", "--unknown-flag", "--json"], buf.io, "0.1.0");
+    const exitCode = await runCli(["deploy", "--unknown-flag", "--json"], buf.io, "0.1.0");
 
     expect(exitCode).toBe(1);
     expect(buf.getStderr()).toBe("");
@@ -128,17 +128,17 @@ describe("runCli", () => {
     expect(envelope.actionRequired).toBe("agent");
   });
 
-  it("emits deterministic NOT_IMPLEMENTED envelope for scaffolded subcommands", () => {
+  it("emits deterministic NOT_IMPLEMENTED envelope for scaffolded subcommands", async () => {
     const buf = createBufferIo();
-    const exitCode = runCli(["preflight", "--stores", "chrome", "--dry-run", "--json"], buf.io);
+    const exitCode = await runCli(["deploy", "--stores", "chrome", "--dry-run", "--json"], buf.io);
 
     expect(exitCode).toBe(1);
     const envelope = CliEnvelopeSchema.parse(JSON.parse(buf.getStdout()));
     expect(envelope).toMatchObject({
       ok: false,
-      command: "preflight",
+      command: "deploy",
       store: "chrome",
-      stage: "preflight",
+      stage: "upload",
       status: "NOT_IMPLEMENTED",
       actionRequired: "agent",
       errorCode: "COMMAND_NOT_IMPLEMENTED",

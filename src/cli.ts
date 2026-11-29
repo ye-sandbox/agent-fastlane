@@ -12,6 +12,7 @@ import {
   type StoreScope,
 } from "./envelope.js";
 import { runInit } from "./init/run.js";
+import { runPreflight } from "./preflight/run.js";
 import { readPackageVersion } from "./version.js";
 
 export interface CliIo {
@@ -242,7 +243,7 @@ function emitEnvelope(envelope: CliEnvelope, json: boolean, io: CliIo): void {
   }
 }
 
-export function runCli(
+export async function runCli(
   argv: readonly string[],
   io: CliIo = {
     stdout: (chunk) => process.stdout.write(chunk),
@@ -250,7 +251,7 @@ export function runCli(
   },
   version: string = readPackageVersion(),
   cwd: string = process.cwd(),
-): number {
+): Promise<number> {
   const parsed = parseCliArgs(argv);
 
   if (parsed.kind === "version") {
@@ -309,6 +310,17 @@ export function runCli(
     return envelope.ok ? 0 : 1;
   }
 
+  if (options.command === "preflight") {
+    const envelope = await runPreflight({
+      cwd,
+      store: options.store,
+      dryRun: options.dryRun,
+      ...(options.configPath !== undefined ? { configPath: options.configPath } : {}),
+    });
+    emitEnvelope(envelope, options.json, io);
+    return envelope.ok ? 0 : 1;
+  }
+
   const envelope = createEnvelope({
     ok: false,
     command: options.command,
@@ -345,5 +357,5 @@ function isDirectExecution(): boolean {
 }
 
 if (isDirectExecution()) {
-  process.exitCode = runCli(process.argv.slice(2));
+  process.exitCode = await runCli(process.argv.slice(2));
 }

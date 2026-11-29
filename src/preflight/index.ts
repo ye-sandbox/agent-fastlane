@@ -1,0 +1,34 @@
+export {
+  type CommandRunner,
+  type CommandRunParams,
+  type CommandRunResult,
+  defaultCommandRunner,
+  QUALITY_GATE_ORDER,
+  type QualityGateName,
+  type QualityGateStepResult,
+  type QualityGatesSummary,
+  type RunQualityGatesOptions,
+  runQualityGates,
+} from "./gates.js";
+export {
+  auditManifests,
+  type ManifestAuditSummary,
+  type ManifestFinding,
+  resolveTargetStores,
+  type StoreManifestAuditResult,
+  type TargetStore,
+} from "./manifest.js";
+export {
+  type CheckPrivacyPolicyUrlOptions,
+  checkPrivacyPolicyUrl,
+  type PrivacyUrlCheckResult,
+} from "./privacy.js";
+export { type RunPreflightOptions, runPreflight } from "./run.js";
+export {
+  auditFirefoxSourceArchive,
+  classifyZipEntryViolation,
+  listZipEntries,
+  type SourceArchiveAuditResult,
+  type SourceArchiveViolation,
+  type ZipEntryInfo,
+} from "./source-archive.js";
