@@ -7,7 +7,7 @@
 
 ## Active Task
 
-*No active roadmap task — all MVP (`v0.1`) tasks are complete. Awaiting explicit human request for `[99.1]` release/tag or next backlog promotion.*
+- [ ] `[03.3]` **`agent-browser` First-Listing Playbook (`SKILL.md` & Docs):** Document the `agent-browser` fallback workflow in `skills/agent-fastlane/SKILL.md` (isolated session, `--headed` auth/2FA/CAPTCHA human pause gate, `.zip` upload via `@eN` refs, `extensionId` extraction, `.env`/config update, and return to `preflight`/`deploy`), and update `docs/architecture.md`.
 
 ---
 
@@ -25,12 +25,13 @@
 | `[02.2]` | Firefox AMO API v5 Adapter (`source-code.zip`, HS256 JWT, `listed`/`unlisted`, `release_notes`, `approval_notes`) | `b418593` | 2026-11-29 |
 | `[02.3]` | Unified `deploy` and `status` Commands with Structured `--json` Diagnostic Envelope | `a7d8dc8` | 2026-11-29 |
 | `[03.1]` | Author Agent `SKILL.md` & Validate End-to-End Against `zircon-extension` | `3134c1c` | 2026-11-29 |
+| `[03.2]` | Browser Fallback Context for `MISSING_FIRST_LISTING` (`details.browserFallback` & `agent-browser` actionability) | `3d458b9` | 2026-12-01 |
 
 ---
 
 ## Backlog (Upcoming, in priority order)
 
-- (Empty — all planned MVP tasks promoted)
+- (Empty — all planned roadmap tasks promoted)
 
 ---
 
