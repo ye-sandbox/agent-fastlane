@@ -7,7 +7,7 @@
 
 ## Active Task
 
-- [ ] `[03.3]` **`agent-browser` First-Listing Playbook (`SKILL.md` & Docs):** Document the `agent-browser` fallback workflow in `skills/agent-fastlane/SKILL.md` (isolated session, `--headed` auth/2FA/CAPTCHA human pause gate, `.zip` upload via `@eN` refs, `extensionId` extraction, `.env`/config update, and return to `preflight`/`deploy`), and update `docs/architecture.md`.
+- (None — all planned roadmap tasks completed; release/tag `[99.1]` requires explicit human request)
 
 ---
 
@@ -26,6 +26,7 @@
 | `[02.3]` | Unified `deploy` and `status` Commands with Structured `--json` Diagnostic Envelope | `a7d8dc8` | 2026-11-29 |
 | `[03.1]` | Author Agent `SKILL.md` & Validate End-to-End Against `zircon-extension` | `3134c1c` | 2026-11-29 |
 | `[03.2]` | Browser Fallback Context for `MISSING_FIRST_LISTING` (`details.browserFallback` & `agent-browser` actionability) | `3d458b9` | 2026-12-01 |
+| `[03.3]` | `agent-browser` First-Listing Playbook (`SKILL.md` & Docs) | `ee7b228` | 2026-12-01 |
 
 ---
 
