@@ -20,5 +20,7 @@
    - **Chrome Web Store (`cws-v2.ts`):** Uses CWS API v2 (`:upload`, `:fetchStatus`, `:publish`) with OAuth2 refresh token or Service Account RS256 JWT auth.
    - **Firefox AMO (`amo-v5.ts`):** Calls AMO API v5 directly over HTTP with HS256 JWT auth, multipart `.zip` + `source-code.zip` upload, `listed`/`unlisted` channel support, `release_notes`, and `approval_notes`.
 
-4. **Agent Skill (`skills/agent-fastlane/SKILL.md`)**
+4. **Agent Skill (`skills/agent-fastlane/SKILL.md`) & Browser Fallback (`src/config/browser-fallback.ts`)**
    - Guides AI agents through safe preflight checks, `release-notes` / `approval-notes` synthesis, `--dry-run` verification, human confirmation before production publish, and status polling.
+   - When Chrome Web Store has no initial `extensionId`, `preflight`, `deploy`, and `status` fail fast with `errorCode: "MISSING_FIRST_LISTING"`, `actionRequired: "agent"`, and `details.browserFallback` (`artifactPath`, `manifestPath`, `dashboardUrl`, `privacyPolicyUrl`, `targetEnvKey`).
+   - The `agent-browser` playbook in `SKILL.md` directs the agent to open an isolated `--headed` session, pause for human auth/2FA/CAPTCHA completion, upload the `.zip` via `@eN` refs, extract `CWS_EXTENSION_ID`, update `.env` or `agent-fastlane.config.json`, close the browser session, and resume `preflight` / `deploy`.

@@ -86,8 +86,9 @@ Every `--json` stdout line parses to:
    git archive --format=zip -o <sourceArchivePath> HEAD
    ```
 3. Gate check: Do NOT proceed to `deploy` unless `ok === true`.
-   - If `actionRequired === "human"` (e.g., `MISSING_FIRST_LISTING`), stop and instruct the user with `nextStep`.
-   - If `actionRequired === "agent"`, fix the reported gate/manifest/archive issue and re-run `preflight --json`.
+   - If `errorCode === "MISSING_FIRST_LISTING"` (`actionRequired === "agent"`), follow **Section 5: Chrome First-Listing Fallback (`agent-browser` Playbook)** using `details.browserFallback`.
+   - If `actionRequired === "human"`, stop and instruct the user with `nextStep`.
+   - If `actionRequired === "agent"` for any other code, fix the reported gate/manifest/archive issue and re-run `preflight --json`.
 
 ### Step 3: Synthesize `--release-notes` & `--approval-notes`
 
@@ -153,7 +154,65 @@ Before running `deploy --dry-run --publish`, synthesize both strings from repo e
    - `REJECTED`: Inspect `details.stores.<store>` rejection reason, remediate locally, bump version if required, and restart from Step 2.
    - `PARTIAL_FAILURE`: One store succeeded while the other failed; re-run targeted commands with `--stores <failed_store>` so the passing store is not redundantly resubmitted.
 
-## 5. Error Code Triage & Escalation
+## 5. Chrome First-Listing Fallback (`agent-browser` Playbook)
+
+Chrome Web Store API v2 cannot create an extension's very first listing—an initial `.zip` upload must occur in the Chrome Developer Dashboard to mint `CWS_EXTENSION_ID`. When `preflight --json`, `deploy --json`, or `status --json` returns `errorCode: "MISSING_FIRST_LISTING"` and `actionRequired: "agent"`, use `details.browserFallback`:
+
+- `details.browserFallback.artifactPath` — Built Chrome `.zip` package path
+- `details.browserFallback.manifestPath` — Built `manifest.json` path (title, version, permissions)
+- `details.browserFallback.dashboardUrl` — `https://chrome.google.com/webstore/devconsole`
+- `details.browserFallback.privacyPolicyUrl` — Configured privacy policy URL (if any)
+- `details.browserFallback.targetEnvKey` — `"CWS_EXTENSION_ID"`
+
+### Fallback Procedure
+
+1. **Open an isolated `--headed` `agent-browser` session:**
+   ```bash
+   SESSION="$(agent-browser session id --scope worktree --prefix cws-init)"
+   agent-browser --session "$SESSION" --headed open "https://chrome.google.com/webstore/devconsole"
+   agent-browser --session "$SESSION" snapshot -i -c
+   ```
+   *(Always use `--session "$SESSION"` for isolation and `--headed` so the human operator can interact with Google auth.)*
+
+2. **Human Auth / 2FA / CAPTCHA Pause Gate:**
+   - If the snapshot shows a Google sign-in screen, 2FA prompt, or CAPTCHA/anti-bot challenge, **STOP and pause**.
+   - Instruct the human operator to complete login, 2FA, or CAPTCHA directly in the headed browser window and confirm when the Chrome Developer Dashboard is visible.
+   - NEVER attempt to automate, script, or bypass CAPTCHA, 2FA, or credential prompts.
+
+3. **Upload `.zip` via `@eN` Refs (Draft Listing):**
+   - Re-snapshot interactive elements:
+     ```bash
+     agent-browser --session "$SESSION" snapshot -i -c
+     ```
+   - Click the **New item** button (`@eN` from the snapshot), then re-snapshot the upload dialog.
+   - Upload `details.browserFallback.artifactPath` to the `<input type="file">` ref:
+     ```bash
+     agent-browser --session "$SESSION" upload @eN "<details.browserFallback.artifactPath>"
+     agent-browser --session "$SESSION" wait 2000
+     agent-browser --session "$SESSION" snapshot -i -c
+     ```
+   - Fill required Store Listing / Privacy fields using `details.browserFallback.manifestPath` and `details.browserFallback.privacyPolicyUrl`, and save the draft. Do NOT click **Submit for review** in the browser unless the human explicitly asks; saving the draft is sufficient to mint the extension ID and return control to `agent-fastlane`.
+
+4. **Extract `extensionId` and Close Session:**
+   - Read the current item URL:
+     ```bash
+     agent-browser --session "$SESSION" get url
+     ```
+   - Extract the 32-character lowercase extension ID from the dashboard URL (for example, `.../detail/<32-char-id>` or `.../items/<32-char-id>`).
+   - Always close the isolated browser daemon:
+     ```bash
+     agent-browser --session "$SESSION" close
+     ```
+
+5. **Persist `CWS_EXTENSION_ID`:**
+   - Prefer writing `CWS_EXTENSION_ID=<32-char-id>` to `.env` (gitignored), or set `stores.chrome.extensionId` in `agent-fastlane.config.json`.
+   - Never print secrets alongside `.env` updates.
+
+6. **Return to `preflight` / `deploy`:**
+   - Re-run `agent-fastlane preflight --stores chrome,firefox --json` (or `--stores chrome --json`) and verify `ok === true`.
+   - Proceed to Step 3 (`--release-notes` / `--approval-notes`) and Step 4 (`deploy --dry-run --publish --json`).
+
+## 6. Error Code Triage & Escalation
 
 | `errorCode` | `actionRequired` | Action |
 |---|---|---|
@@ -163,14 +222,14 @@ Before running `deploy --dry-run --publish`, synthesize both strings from repo e
 | `SOURCE_ARCHIVE_MISSING` / `SOURCE_ARCHIVE_INVALID` / `SOURCE_ARCHIVE_HYGIENE_ERROR` | `agent` | Rebuild clean archive via `git archive --format=zip -o <path> HEAD` |
 | `PRIVACY_URL_UNREACHABLE` | `agent` | Verify `privacyPolicyUrl` returns HTTP 200 (or check connectivity/URL) |
 | `ARTIFACT_NOT_FOUND` / `INVALID_ARTIFACT` / `AMBIGUOUS_ARTIFACT` | `agent` | Rebuild extension `.zip` or narrow `stores.<store>.artifactPath` |
-| `MISSING_FIRST_LISTING` | `human` | **STOP.** Ask human to upload the initial item in Chrome Developer Dashboard and set `CWS_EXTENSION_ID` |
+| `MISSING_FIRST_LISTING` | `agent` | Follow Section 5 (`agent-browser` Playbook) using `details.browserFallback` to upload the first `.zip`, extract `CWS_EXTENSION_ID`, and re-run `preflight --json` (escalate to `human` only if `agent-browser` is unavailable) |
 | `MISSING_CREDENTIALS` / `ENV_VALIDATION_ERROR` / `AUTH_FAILED` / `INVALID_SERVICE_ACCOUNT` | `human` | **STOP.** Ask human to populate/rotate `CWS_*` or `AMO_*` in `.env` |
 | `RATE_LIMITED` / `TIMEOUT_ERROR` / `NETWORK_ERROR` | `agent` | Retry once with backoff; if repeated 3 times, escalate |
 | `VERSION_CONFLICT` / `PUBLISH_REJECTED` | `agent` / `human` | Bump manifest version (`VERSION_CONFLICT`) or fix store rejection feedback |
 
 **Fail-Stop Rule:** If the same stage fails **3 consecutive times** with the same `errorCode`, halt and escalate with the exact `--json` envelope (never expose secret values).
 
-## 6. Contrast Pairs
+## 7. Contrast Pairs
 
 ```bash
 # BAD: Publishing directly without preflight or --dry-run verification, or omitting --json
