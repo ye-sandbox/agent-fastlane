@@ -7,6 +7,7 @@ import {
   createAmoV5Client,
   createCwsV2Client,
 } from "../adapters/index.js";
+import { buildChromeBrowserFallback } from "../config/browser-fallback.js";
 import {
   loadValidatedEnv,
   resolveChromeCredentials,
@@ -372,6 +373,9 @@ export async function runStatus(options: RunStatusOptions): Promise<CliEnvelope>
   if (primaryFailure !== undefined) {
     const partialFailure = successes.length > 0;
     const anyHumanRequired = failures.some((failure) => failure.actionRequired === "human");
+    const hasMissingFirstListing = failures.some(
+      (failure) => failure.errorCode === "MISSING_FIRST_LISTING",
+    );
     return buildStatusFailureEnvelope({
       store: options.store,
       stage: primaryFailure.stage,
@@ -385,6 +389,19 @@ export async function runStatus(options: RunStatusOptions): Promise<CliEnvelope>
       details: {
         configPath,
         targetStores,
+        ...(hasMissingFirstListing
+          ? {
+              browserFallback: buildChromeBrowserFallback({
+                cwd: options.cwd,
+                ...(config.stores.chrome !== undefined
+                  ? { storeConfig: config.stores.chrome }
+                  : {}),
+                ...(config.privacyPolicyUrl !== undefined
+                  ? { privacyPolicyUrl: config.privacyPolicyUrl }
+                  : {}),
+              }),
+            }
+          : {}),
         stores: storeOutcomes,
       },
     });

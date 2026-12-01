@@ -47,5 +47,5 @@ Every command (`init`, `preflight`, `deploy`, `status`) MUST support `--json` an
 
 ## Pitfalls & Gotchas
 
-- **Chrome Web Store First Submission:** Attempting `:upload` without an existing `extensionId` created manually in the dashboard must fail fast in `preflight` with `errorCode: "MISSING_FIRST_LISTING"` and `actionRequired: "human"`.
+- **Chrome Web Store First Submission:** Attempting `:upload` without an existing `extensionId` created in the dashboard must fail fast in `preflight` with `errorCode: "MISSING_FIRST_LISTING"`, `actionRequired: "agent"`, and `details.browserFallback` metadata (`artifactPath`, `manifestPath`, `dashboardUrl`, `privacyPolicyUrl`, `targetEnvKey`) to support `agent-browser` or manual first-listing creation.
 - **Firefox Source Archive Leaks:** `git archive --format=zip HEAD` is the safest default for `source-code.zip` because it excludes untracked `.env` files and `node_modules`.

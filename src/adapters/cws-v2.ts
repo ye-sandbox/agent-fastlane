@@ -1,6 +1,7 @@
 import { createSign } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { z } from "zod";
+import { MISSING_FIRST_LISTING_NEXT_STEP } from "../config/browser-fallback.js";
 import {
   type ChromeAuthMode,
   type ResolvedChromeCredentials,
@@ -378,11 +379,10 @@ export function assertCwsListingIdentifiers(
     throw new CwsAdapterError({
       code: "MISSING_FIRST_LISTING",
       stage,
-      actionRequired: "human",
+      actionRequired: "agent",
       message:
         "Chrome Web Store extensionId is required. Initial listing creation is not supported via CWS API v2.",
-      nextStep:
-        "Upload the initial extension package once in the Chrome Developer Dashboard to create the listing, then configure CWS_EXTENSION_ID or stores.chrome.extensionId.",
+      nextStep: MISSING_FIRST_LISTING_NEXT_STEP,
     });
   }
   if (publisherId.trim().length === 0) {
@@ -611,11 +611,12 @@ function mapCwsHttpError(params: {
     return new CwsAdapterError({
       code: missingItem ? "MISSING_FIRST_LISTING" : "CWS_API_ERROR",
       stage,
-      actionRequired: "human",
+      actionRequired: missingItem ? "agent" : "human",
       statusCode: status,
       message: `Chrome Web Store item or publisher not found (HTTP 404): ${message}`,
-      nextStep:
-        "Verify CWS_PUBLISHER_ID and CWS_EXTENSION_ID, and confirm the initial item listing exists in the Chrome Developer Dashboard.",
+      nextStep: missingItem
+        ? MISSING_FIRST_LISTING_NEXT_STEP
+        : "Verify CWS_PUBLISHER_ID and CWS_EXTENSION_ID, and confirm the initial item listing exists in the Chrome Developer Dashboard.",
       details: { statusCode: status, apiStatus },
       knownSecrets,
     });

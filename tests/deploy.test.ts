@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runCli } from "../src/cli.js";
-import { DEFAULT_CONFIG_FILENAME } from "../src/config/index.js";
+import { CWS_DEVELOPER_DASHBOARD_URL, DEFAULT_CONFIG_FILENAME } from "../src/config/index.js";
 import { runDeploy } from "../src/deploy/index.js";
 import { CliEnvelopeSchema, formatEnvelopeJson } from "../src/envelope.js";
 import { getMockAgent } from "./setup.js";
@@ -342,7 +342,7 @@ describe("runDeploy", () => {
     expect(formatEnvelopeJson(envelope)).not.toContain("ya29.publish-access-token");
   });
 
-  it("fails fast with MISSING_FIRST_LISTING and actionRequired=human when Chrome extensionId is missing", async () => {
+  it("fails fast with MISSING_FIRST_LISTING, actionRequired=agent, and details.browserFallback when Chrome extensionId is missing", async () => {
     const dir = makeTempDir();
     writeDeployFixture(dir);
 
@@ -364,7 +364,58 @@ describe("runDeploy", () => {
     expect(envelope.ok).toBe(false);
     expect(envelope.stage).toBe("preflight");
     expect(envelope.errorCode).toBe("MISSING_FIRST_LISTING");
-    expect(envelope.actionRequired).toBe("human");
+    expect(envelope.actionRequired).toBe("agent");
+    expect(envelope.nextStep).toContain("agent-browser");
+    expect(envelope.details.browserFallback).toEqual({
+      artifactPath: join(dir, "dist", "chrome.zip"),
+      manifestPath: join(dir, "dist", "manifest.json"),
+      dashboardUrl: CWS_DEVELOPER_DASHBOARD_URL,
+      privacyPolicyUrl: null,
+      targetEnvKey: "CWS_EXTENSION_ID",
+    });
+  });
+
+  it("resolves glob artifactPath in details.browserFallback when Chrome extensionId is missing", async () => {
+    const dir = makeTempDir();
+    writeDeployFixture(dir);
+    mkdirSync(join(dir, ".output"), { recursive: true });
+    writeFileSync(
+      join(dir, ".output", "zircon-1.2.3-chrome.zip"),
+      readFileSync(join(dir, "dist", "chrome.zip")),
+    );
+
+    const configPath = join(dir, DEFAULT_CONFIG_FILENAME);
+    const config = JSON.parse(readFileSync(configPath, "utf8")) as {
+      privacyPolicyUrl?: string;
+      stores: { chrome: { artifactPath: string } };
+    };
+    config.privacyPolicyUrl = "https://privacy.ye-sandbox.dev/policy";
+    config.stores.chrome.artifactPath = ".output/*-chrome.zip";
+    writeFileSync(configPath, JSON.stringify(config, null, 2), "utf8");
+
+    getMockAgent()
+      .get("https://privacy.ye-sandbox.dev")
+      .intercept({ path: "/policy", method: "HEAD" })
+      .reply(200, "");
+
+    const envelope = await runDeploy({
+      cwd: dir,
+      store: "chrome",
+      dryRun: true,
+      publish: false,
+      env: {},
+    });
+
+    expect(envelope.ok).toBe(false);
+    expect(envelope.errorCode).toBe("MISSING_FIRST_LISTING");
+    expect(envelope.actionRequired).toBe("agent");
+    expect(envelope.details.browserFallback).toEqual({
+      artifactPath: join(dir, ".output", "zircon-1.2.3-chrome.zip"),
+      manifestPath: join(dir, "dist", "manifest.json"),
+      dashboardUrl: CWS_DEVELOPER_DASHBOARD_URL,
+      privacyPolicyUrl: "https://privacy.ye-sandbox.dev/policy",
+      targetEnvKey: "CWS_EXTENSION_ID",
+    });
   });
 
   it("fails fast with MISSING_CREDENTIALS when Firefox AMO credentials are missing", async () => {

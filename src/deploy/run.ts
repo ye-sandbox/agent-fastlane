@@ -1,4 +1,3 @@
-import { globSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   AmoAdapterError,
@@ -10,6 +9,7 @@ import {
   createAmoV5Client,
   createCwsV2Client,
 } from "../adapters/index.js";
+import { buildChromeBrowserFallback, resolveArtifactPath } from "../config/browser-fallback.js";
 import {
   loadValidatedEnv,
   resolveChromeCredentials,
@@ -109,63 +109,6 @@ function validateDeployPercentage(value: number | undefined): string | null {
     return "Invalid --deploy-percentage value. Expected a number between 1 and 100.";
   }
   return null;
-}
-
-const GLOB_PATTERN_CHARS = /[*?[\]{}]/;
-
-type ResolvedArtifactPath =
-  | { readonly ok: true; readonly path: string }
-  | {
-      readonly ok: false;
-      readonly errorCode: "AMBIGUOUS_ARTIFACT" | "ARTIFACT_NOT_FOUND";
-      readonly message: string;
-      readonly nextStep: string;
-      readonly matches: readonly string[];
-    };
-
-/** Resolves an artifact path, expanding glob patterns such as `.output/*-chrome.zip`. */
-function resolveArtifactPath(
-  cwd: string,
-  configuredPath: string,
-  store: TargetStore,
-): ResolvedArtifactPath {
-  const trimmed = configuredPath.trim();
-  if (!GLOB_PATTERN_CHARS.test(trimmed)) {
-    return { ok: true, path: resolve(cwd, trimmed) };
-  }
-
-  const matches = globSync(trimmed, { cwd })
-    .filter((entry) => {
-      try {
-        return statSync(resolve(cwd, entry)).isFile();
-      } catch {
-        return false;
-      }
-    })
-    .sort();
-
-  const firstMatch = matches[0];
-  if (firstMatch === undefined) {
-    return {
-      ok: false,
-      errorCode: "ARTIFACT_NOT_FOUND",
-      message: `No ${store} package matched glob "${configuredPath}".`,
-      nextStep: `Run the ${store} build/package command or update stores.${store}.artifactPath in agent-fastlane.config.json.`,
-      matches: [],
-    };
-  }
-
-  if (matches.length > 1) {
-    return {
-      ok: false,
-      errorCode: "AMBIGUOUS_ARTIFACT",
-      message: `Multiple ${store} packages (${matches.length}) matched glob "${configuredPath}": ${matches.join(", ")}.`,
-      nextStep: `Narrow stores.${store}.artifactPath in agent-fastlane.config.json so it matches a single archive.`,
-      matches,
-    };
-  }
-
-  return { ok: true, path: resolve(cwd, firstMatch) };
 }
 
 async function deployChromeStore(params: {
@@ -590,6 +533,7 @@ export async function runDeploy(options: RunDeployOptions): Promise<CliEnvelope>
   });
 
   if (!preflightEnvelope.ok) {
+    const browserFallback = preflightEnvelope.details.browserFallback;
     return buildDeployFailureEnvelope({
       store: options.store,
       stage: preflightEnvelope.stage,
@@ -602,6 +546,7 @@ export async function runDeploy(options: RunDeployOptions): Promise<CliEnvelope>
         dryRun: options.dryRun,
         publish: options.publish,
         configPath,
+        ...(browserFallback !== undefined ? { browserFallback } : {}),
         preflight: preflightEnvelope.details,
       },
     });
@@ -644,6 +589,9 @@ export async function runDeploy(options: RunDeployOptions): Promise<CliEnvelope>
     const partialFailure = successes.length > 0;
     const anyHumanRequired = failures.some((failure) => failure.actionRequired === "human");
     const actionRequired: ActionRequired = anyHumanRequired ? "human" : "agent";
+    const hasMissingFirstListing = failures.some(
+      (failure) => failure.errorCode === "MISSING_FIRST_LISTING",
+    );
 
     return buildDeployFailureEnvelope({
       store: options.store,
@@ -660,6 +608,19 @@ export async function runDeploy(options: RunDeployOptions): Promise<CliEnvelope>
         publish: options.publish,
         configPath,
         targetStores,
+        ...(hasMissingFirstListing
+          ? {
+              browserFallback: buildChromeBrowserFallback({
+                cwd: options.cwd,
+                ...(config.stores.chrome !== undefined
+                  ? { storeConfig: config.stores.chrome }
+                  : {}),
+                ...(config.privacyPolicyUrl !== undefined
+                  ? { privacyPolicyUrl: config.privacyPolicyUrl }
+                  : {}),
+              }),
+            }
+          : {}),
         stores: storeOutcomes,
         preflight: preflightEnvelope.details,
       },

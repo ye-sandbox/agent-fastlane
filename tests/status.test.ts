@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runCli } from "../src/cli.js";
-import { DEFAULT_CONFIG_FILENAME } from "../src/config/index.js";
+import { CWS_DEVELOPER_DASHBOARD_URL, DEFAULT_CONFIG_FILENAME } from "../src/config/index.js";
 import { CliEnvelopeSchema, formatEnvelopeJson } from "../src/envelope.js";
 import { runStatus } from "../src/status/index.js";
 import { getMockAgent } from "./setup.js";
@@ -143,7 +143,7 @@ describe("runStatus", () => {
     expect(formatEnvelopeJson(validated)).not.toContain("ya29.status-token");
   });
 
-  it("returns MISSING_FIRST_LISTING with actionRequired=human when Chrome extensionId is missing", async () => {
+  it("returns MISSING_FIRST_LISTING with actionRequired=agent and details.browserFallback when Chrome extensionId is missing", async () => {
     const dir = makeTempDir();
     writeStatusConfig(dir);
 
@@ -161,7 +161,56 @@ describe("runStatus", () => {
     expect(envelope.ok).toBe(false);
     expect(envelope.stage).toBe("config");
     expect(envelope.errorCode).toBe("MISSING_FIRST_LISTING");
-    expect(envelope.actionRequired).toBe("human");
+    expect(envelope.actionRequired).toBe("agent");
+    expect(envelope.nextStep).toContain("agent-browser");
+    expect(envelope.details.browserFallback).toEqual({
+      artifactPath: join(dir, "dist", "chrome.zip"),
+      manifestPath: join(dir, "dist", "manifest.json"),
+      dashboardUrl: CWS_DEVELOPER_DASHBOARD_URL,
+      privacyPolicyUrl: null,
+      targetEnvKey: "CWS_EXTENSION_ID",
+    });
+  });
+
+  it("attaches details.browserFallback when CWS fetchStatus returns 404 MISSING_FIRST_LISTING", async () => {
+    const dir = makeTempDir();
+    writeStatusConfig(dir, { chromeExtensionId: "missing-ext-id" });
+
+    const mockAgent = getMockAgent();
+    mockAgent
+      .get("https://oauth2.googleapis.com")
+      .intercept({ path: "/token", method: "POST" })
+      .reply(200, { access_token: "ya29.ok", expires_in: 3600 });
+
+    mockAgent
+      .get("https://chromewebstore.googleapis.com")
+      .intercept({
+        path: "/v2/publishers/pub-123/items/missing-ext-id:fetchStatus",
+        method: "GET",
+      })
+      .reply(404, { error: { status: "NOT_FOUND", message: "Item not found" } });
+
+    const envelope = await runStatus({
+      cwd: dir,
+      store: "chrome",
+      env: {
+        CWS_CLIENT_ID: "client-id",
+        CWS_CLIENT_SECRET: "secret",
+        CWS_REFRESH_TOKEN: "refresh",
+      },
+    });
+
+    expect(envelope.ok).toBe(false);
+    expect(envelope.stage).toBe("status");
+    expect(envelope.errorCode).toBe("MISSING_FIRST_LISTING");
+    expect(envelope.actionRequired).toBe("agent");
+    expect(envelope.details.browserFallback).toEqual({
+      artifactPath: join(dir, "dist", "chrome.zip"),
+      manifestPath: join(dir, "dist", "manifest.json"),
+      dashboardUrl: CWS_DEVELOPER_DASHBOARD_URL,
+      privacyPolicyUrl: null,
+      targetEnvKey: "CWS_EXTENSION_ID",
+    });
   });
 
   it("reports PARTIAL_FAILURE when one store status check succeeds and the other fails", async () => {

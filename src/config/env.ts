@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { z } from "zod";
+import { MISSING_FIRST_LISTING_NEXT_STEP } from "./browser-fallback.js";
 import type { ChromeStoreConfig, FirefoxStoreConfig } from "./schema.js";
 
 const OptionalEnvStringSchema = z.preprocess((value) => {
@@ -126,7 +127,7 @@ export type ResolvedChromeCredentials =
   | {
       readonly ok: false;
       readonly errorCode: "MISSING_FIRST_LISTING" | "MISSING_CREDENTIALS";
-      readonly actionRequired: "human";
+      readonly actionRequired: "agent" | "human";
       readonly missingKeys: readonly string[];
       readonly nextStep: string;
     };
@@ -142,10 +143,9 @@ export function resolveChromeCredentials(
     return {
       ok: false,
       errorCode: "MISSING_FIRST_LISTING",
-      actionRequired: "human",
+      actionRequired: "agent",
       missingKeys: ["CWS_EXTENSION_ID"],
-      nextStep:
-        "Upload the initial extension package once in the Chrome Developer Dashboard to create the listing, then set CWS_EXTENSION_ID in .env (or stores.chrome.extensionId in agent-fastlane.config.json).",
+      nextStep: MISSING_FIRST_LISTING_NEXT_STEP,
     };
   }
 

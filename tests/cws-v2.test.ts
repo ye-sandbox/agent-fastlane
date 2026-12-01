@@ -122,7 +122,8 @@ describe("CWS v2 auth & listing guards", () => {
     expect(caught).toBeInstanceOf(CwsAdapterError);
     const adapterError = caught as CwsAdapterError;
     expect(adapterError.code).toBe("MISSING_FIRST_LISTING");
-    expect(adapterError.actionRequired).toBe("human");
+    expect(adapterError.actionRequired).toBe("agent");
+    expect(adapterError.nextStep).toContain("agent-browser");
     expect(adapterError.stage).toBe("upload");
   });
 
@@ -572,7 +573,8 @@ describe("CWS v2 :upload, :fetchStatus, :publish, and dry-run", () => {
     }
     expect(notFoundErr).toBeInstanceOf(CwsAdapterError);
     expect((notFoundErr as CwsAdapterError).code).toBe("MISSING_FIRST_LISTING");
-    expect((notFoundErr as CwsAdapterError).actionRequired).toBe("human");
+    expect((notFoundErr as CwsAdapterError).actionRequired).toBe("agent");
+    expect((notFoundErr as CwsAdapterError).nextStep).toContain("agent-browser");
     expect((notFoundErr as CwsAdapterError).message).not.toContain("ya29.publish-secret-token");
 
     let rejectedErr: unknown;

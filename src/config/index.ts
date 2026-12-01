@@ -1,4 +1,13 @@
 export {
+  type BrowserFallbackContext,
+  buildChromeBrowserFallback,
+  CWS_DEVELOPER_DASHBOARD_URL,
+  CWS_TARGET_ENV_KEY,
+  MISSING_FIRST_LISTING_NEXT_STEP,
+  type ResolvedArtifactPath,
+  resolveArtifactPath,
+} from "./browser-fallback.js";
+export {
   type AmoEnv,
   AmoEnvSchema,
   type ChromeAuthMode,

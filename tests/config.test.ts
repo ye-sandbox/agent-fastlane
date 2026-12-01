@@ -229,7 +229,7 @@ describe("validated environment & credential resolvers", () => {
     expect(env.AMO_API_SECRET).toBe("amo-secret-file");
   });
 
-  it("fails fast with MISSING_FIRST_LISTING and actionRequired=human when Chrome extensionId is absent", () => {
+  it("fails fast with MISSING_FIRST_LISTING and actionRequired=agent when Chrome extensionId is absent", () => {
     const env = loadValidatedEnv({
       env: {
         CWS_PUBLISHER_ID: "pub-1",
@@ -243,9 +243,13 @@ describe("validated environment & credential resolvers", () => {
     expect(resolved).toMatchObject({
       ok: false,
       errorCode: "MISSING_FIRST_LISTING",
-      actionRequired: "human",
+      actionRequired: "agent",
       missingKeys: ["CWS_EXTENSION_ID"],
     });
+    if (!resolved.ok) {
+      expect(resolved.nextStep).toContain("agent-browser");
+      expect(resolved.nextStep).toContain("details.browserFallback");
+    }
   });
 
   it("resolves Chrome OAuth2 and Service Account credentials cleanly", () => {

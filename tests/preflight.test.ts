@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runCli } from "../src/cli.js";
-import { DEFAULT_CONFIG_FILENAME } from "../src/config/index.js";
+import { CWS_DEVELOPER_DASHBOARD_URL, DEFAULT_CONFIG_FILENAME } from "../src/config/index.js";
 import { CliEnvelopeSchema } from "../src/envelope.js";
 import {
   auditFirefoxSourceArchive,
@@ -387,7 +387,7 @@ describe("checkPrivacyPolicyUrl", () => {
 });
 
 describe("runPreflight & CLI preflight wiring", () => {
-  it("fails fast with MISSING_FIRST_LISTING and actionRequired: human when Chrome extensionId is missing", async () => {
+  it("fails fast with MISSING_FIRST_LISTING, actionRequired: agent, and details.browserFallback when Chrome extensionId is missing", async () => {
     const dir = makeTempDir();
     writeValidExtensionFixture(dir, {
       privacyPolicyUrl: "https://privacy.ye-sandbox.dev/ok",
@@ -409,8 +409,16 @@ describe("runPreflight & CLI preflight wiring", () => {
       store: "chrome",
       stage: "preflight",
       status: "FAILED",
-      actionRequired: "human",
+      actionRequired: "agent",
       errorCode: "MISSING_FIRST_LISTING",
+    });
+    expect(envelope.nextStep).toContain("agent-browser");
+    expect(envelope.details.browserFallback).toEqual({
+      artifactPath: join(realpathSync(dir), "dist"),
+      manifestPath: join(realpathSync(dir), "dist", "manifest.json"),
+      dashboardUrl: CWS_DEVELOPER_DASHBOARD_URL,
+      privacyPolicyUrl: "https://privacy.ye-sandbox.dev/ok",
+      targetEnvKey: "CWS_EXTENSION_ID",
     });
   });
 

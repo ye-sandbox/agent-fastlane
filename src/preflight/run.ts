@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { buildChromeBrowserFallback } from "../config/browser-fallback.js";
 import { loadValidatedEnv, type ValidatedEnv } from "../config/env.js";
 import { loadConfig } from "../config/load.js";
 import {
@@ -188,6 +189,15 @@ export async function runPreflight(options: RunPreflightOptions): Promise<CliEnv
   };
 
   if (!manifestAudit.ok && manifestAudit.errorCode !== null) {
+    if (manifestAudit.errorCode === "MISSING_FIRST_LISTING") {
+      details.browserFallback = buildChromeBrowserFallback({
+        cwd: options.cwd,
+        ...(config.stores.chrome !== undefined ? { storeConfig: config.stores.chrome } : {}),
+        ...(config.privacyPolicyUrl !== undefined
+          ? { privacyPolicyUrl: config.privacyPolicyUrl }
+          : {}),
+      });
+    }
     return buildFailureEnvelope({
       store: options.store,
       stage: "preflight",

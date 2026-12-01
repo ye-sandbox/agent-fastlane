@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { z } from "zod";
+import { MISSING_FIRST_LISTING_NEXT_STEP } from "../config/browser-fallback.js";
 import type { ValidatedEnv } from "../config/env.js";
 import type {
   AgentFastlaneConfig,
@@ -558,9 +559,8 @@ export function auditManifests(params: {
     return {
       ok: false,
       errorCode: "MISSING_FIRST_LISTING",
-      actionRequired: "human",
-      nextStep:
-        "Upload the initial extension package once in the Chrome Developer Dashboard to create the listing, then set CWS_EXTENSION_ID in .env (or stores.chrome.extensionId in agent-fastlane.config.json).",
+      actionRequired: "agent",
+      nextStep: MISSING_FIRST_LISTING_NEXT_STEP,
       stores,
       warnings,
     };
