@@ -1,20 +1,20 @@
 ---
 name: agent-fastlane
-description: Validates, packages, and submits Chrome Web Store (API v2) and Firefox Add-ons (AMO API v5) browser extensions using deterministic --json envelopes, preflight gates, --dry-run verification, and human-confirmed publication.
+description: Validates, packages, and submits Chrome Web Store (API v2), Firefox Add-ons (AMO API v5), Google Play Store (Android Publisher API v3), and Apple App Store / TestFlight (App Store Connect API) releases using deterministic --json envelopes, preflight gates, --dry-run verification, and human-confirmed publication.
 ---
 
 # `agent-fastlane` Release Skill
 
-Operate `agent-fastlane` (`afl`) safely to validate, package, preview, submit, and monitor browser extension releases for Chrome Web Store (API v2) and Mozilla Add-ons (AMO API v5).
+Operate `agent-fastlane` (`afl`) safely to validate, preview, submit, and monitor releases across browser extensions (Chrome Web Store API v2, Mozilla Add-ons AMO API v5) and mobile apps (Google Play Android Publisher API v3, Apple App Store Connect API / TestFlight).
 
 ## 1. Scope & Safety Invariants
 
 - **ALWAYS pass `--json`:** Every `init`, `preflight`, `deploy`, and `status` invocation by an AI agent MUST pass `--json` so stdout emits a single deterministic JSON envelope.
 - **Zero Credential Leakage:**
-  - NEVER place `CWS_*` or `AMO_*` secrets in `agent-fastlane.config.json`, command arguments, `--release-notes`, `--approval-notes`, or git-tracked files.
+  - NEVER place `CWS_*`, `AMO_*`, `PLAY_*`, or `ASC_*` secrets in `agent-fastlane.config.json`, command arguments, `--release-notes`, `--approval-notes`, or git-tracked files.
   - Store secrets exclusively in `.env` (gitignored) or CI environment variables.
 - **No Unconfirmed Live Publication:**
-  - NEVER run `agent-fastlane deploy --publish` (without `--dry-run`) until `--dry-run --publish` succeeds AND a human explicitly confirms target stores, version, channel, rollout percentage, `--release-notes`, and `--approval-notes`.
+  - NEVER run `agent-fastlane deploy --publish` (without `--dry-run`) until `--dry-run --publish` succeeds AND a human explicitly confirms target stores, version/build, channel/track/distribution, rollout percentage, `--release-notes`, and `--approval-notes`.
 - **Clean Firefox Source Archives:**
   - Compiled/bundled extensions (WXT, Vite, Svelte, TypeScript) MUST generate `source-code.zip` from clean tracked source (`git archive --format=zip -o <path> HEAD`), never zipping `node_modules/`, `.env*`, `.git/`, private keys, or build output (`dist/`, `.output/`).
 
@@ -23,9 +23,9 @@ Operate `agent-fastlane` (`afl`) safely to validate, package, preview, submit, a
 Supported commands:
 
 ```bash
-agent-fastlane init [--stores chrome|firefox|chrome,firefox|all] [--config <path>] [--dry-run] [--force] --json
+agent-fastlane init [--stores chrome|firefox|play|apple|chrome,firefox|play,apple|all] [--config <path>] [--dry-run] [--force] --json
 agent-fastlane preflight [--stores ...] [--config <path>] [--dry-run] --json
-agent-fastlane deploy [--stores ...] [--config <path>] [--dry-run] [--publish] [--channel listed|unlisted] [--deploy-percentage 1-100] [--release-notes <text>] [--approval-notes <text>] --json
+agent-fastlane deploy [--stores ...] [--config <path>] [--dry-run] [--publish] [--channel listed|unlisted] [--track internal|alpha|beta|production] [--distribution testflight|appstore] [--version-name <ver>] [--build-number <num>] [--deploy-percentage 1-100] [--release-notes <text>] [--approval-notes <text>] --json
 agent-fastlane status [--stores ...] [--config <path>] --json
 ```
 
@@ -37,13 +37,13 @@ Every `--json` stdout line parses to:
 |---|---|---|
 | `ok` | `boolean` | `true` when the command succeeded without blocking errors |
 | `command` | `"init" \| "preflight" \| "deploy" \| "status"` | Executed subcommand |
-| `store` | `"chrome" \| "firefox" \| "all"` | Target store scope |
+| `store` | `"chrome" \| "firefox" \| "play" \| "apple" \| "all"` (or comma list e.g. `"play,apple"`) | Target store scope |
 | `stage` | `"config" \| "preflight" \| "upload" \| "publish" \| "status"` | Lifecycle stage reached or failed |
-| `status` | `string` | Machine state (`READY`, `DRY_RUN_OK`, `UPLOADED`, `PENDING_REVIEW`, `PUBLISHED`, `PARTIAL_FAILURE`, `FAILED`) |
+| `status` | `string` | Machine state (`READY`, `DRY_RUN_OK`, `UPLOADED`, `PENDING_REVIEW`, `IN_PROGRESS`, `TESTFLIGHT_DISTRIBUTED`, `PUBLISHED`, `PARTIAL_FAILURE`, `FAILED`) |
 | `actionRequired` | `"none" \| "agent" \| "human"` | `"agent"` = self-remediate locally; `"human"` = stop and escalate |
 | `errorCode` | `string \| null` | Canonical failure code when `ok === false` |
 | `nextStep` | `string \| null` | Exact next action for the agent or operator |
-| `details` | `Record<string, unknown>` | Structured gate, manifest, archive, preview, and store status payload |
+| `details` | `Record<string, unknown>` | Structured gate, manifest/mobile artifact, archive, preview, and store status payload |
 
 ## 3. Required Environment Variables (`.env`)
 
@@ -56,6 +56,14 @@ Every `--json` stdout line parses to:
   - `AMO_API_KEY` (JWT issuer)
   - `AMO_API_SECRET` (HS256 signing secret)
   - `AMO_ADDON_ID` (optional if declared in `manifest.json` `browser_specific_settings.gecko.id` or `stores.firefox.addonId`)
+- **Google Play Store (Android Publisher API v3):**
+  - `PLAY_PACKAGE_NAME` (optional if `stores.play.packageName` is set in `agent-fastlane.config.json`)
+  - `PLAY_SERVICE_ACCOUNT_JSON` (file path or inline Google Cloud Service Account JSON with Play Console Release Manager access)
+- **Apple App Store Connect API (TestFlight & App Store):**
+  - `ASC_KEY_ID` (API Key ID)
+  - `ASC_ISSUER_ID` (Issuer UUID)
+  - `ASC_PRIVATE_KEY` (path to `AuthKey_<KEY_ID>.p8` or inline PKCS#8 PEM string)
+  - `ASC_APP_ID` or `ASC_BUNDLE_ID` (at least one required, or set in `stores.apple.appId` / `stores.apple.bundleId`)
 
 ## 4. Operational Procedure
 
@@ -72,7 +80,8 @@ Every `--json` stdout line parses to:
 3. Inspect `details.config` and adapt store-specific overrides when the project uses custom build flavors or output directories (common in WXT repos):
    - Verify `stores.chrome.artifactPath` and `stores.chrome.manifestPath` point to the store-compliant flavor (for example, `dist/zircon-chromium-store.zip` and `dist/chrome-store/manifest.json` instead of default `.output/*-chrome.zip` if `wxt.config.ts` overrides `outDir`).
    - Verify `stores.firefox.artifactPath`, `stores.firefox.manifestPath`, `stores.firefox.sourceArchivePath`, and `stores.firefox.buildCommand`.
-   - Set `privacyPolicyUrl` when host or sensitive permissions are declared.
+   - For mobile projects (`android`, `ios`, `mobile`), verify `stores.play` (`artifactPath`, `artifactType: "aab" | "apk"`, `packageName`, `track`) and `stores.apple` (`artifactPath`, `platform`, `bundleId` / `appId`, `distribution: "testflight" | "appstore"`, `betaGroupIds`).
+   - Set `privacyPolicyUrl` when host/sensitive permissions or mobile stores are configured.
 
 ### Step 2: Run Preflight Gates (`preflight`)
 
@@ -114,17 +123,19 @@ Before running `deploy --dry-run --publish`, synthesize both strings from repo e
      --approval-notes "<synthesized approval notes>" \
      --json
    ```
-   *(Optional flags: `--channel unlisted` for self-distributed Firefox XPI signing; `--deploy-percentage 10` for staged CWS rollout.)*
+   *(Optional flags: `--channel unlisted` for Firefox self-distribution; `--track internal|alpha|beta|production` for Google Play; `--distribution testflight|appstore` + `--version-name <ver>` + `--build-number <num>` for Apple; `--deploy-percentage 1-100` for staged CWS/Play rollouts.)*
 2. Verify exit code is `0`, `ok === true`, and `status === "DRY_RUN_OK"`.
-3. Inspect `details.stores.chrome.upload.requestPreview`, `details.stores.chrome.publish.requestPreview`, `details.stores.firefox.upload.requestPreview`, and `details.stores.firefox.publish.requestPreview` to confirm endpoints, channel, source archive attachment, and rollout settings.
+3. Inspect `details.stores.<store>.upload.requestPreview` and `details.stores.<store>.publish.requestPreview` to confirm endpoints, channel/track/distribution, source archive attachment, and rollout settings.
 4. Confirm zero raw secrets appear anywhere in the stdout JSON envelope.
 
 ### Step 5: Human Confirmation Gate & Live Submission (`deploy`)
 
 1. Present a concise release summary to the human operator and obtain explicit approval before executing a non-dry-run `--publish`:
-   - Target stores (`chrome`, `firefox`, or `chrome,firefox`)
-   - Extension version(s) from `details.preflight.manifests`
+   - Target stores (`chrome`, `firefox`, `play`, `apple`, or combinations)
+   - Version(s) / build number (`details.preflight.manifests` or `--version-name` / `--build-number`)
    - Firefox channel (`listed` or `unlisted`) & attached `sourceArchivePath`
+   - Google Play track (`internal`, `alpha`, `beta`, `production`) & `--deploy-percentage`
+   - Apple distribution (`testflight` or `appstore`)
    - Chrome publish target (`default` or `trustedTesters`) & `--deploy-percentage` (if staged)
    - Exact `--release-notes` and `--approval-notes` text
 2. **Draft upload only (safe intermediate step without publishing):**
@@ -222,8 +233,9 @@ Chrome Web Store API v2 cannot create an extension's very first listing—an ini
 | `SOURCE_ARCHIVE_MISSING` / `SOURCE_ARCHIVE_INVALID` / `SOURCE_ARCHIVE_HYGIENE_ERROR` | `agent` | Rebuild clean archive via `git archive --format=zip -o <path> HEAD` |
 | `PRIVACY_URL_UNREACHABLE` | `agent` | Verify `privacyPolicyUrl` returns HTTP 200 (or check connectivity/URL) |
 | `ARTIFACT_NOT_FOUND` / `INVALID_ARTIFACT` / `AMBIGUOUS_ARTIFACT` | `agent` | Rebuild extension `.zip` or narrow `stores.<store>.artifactPath` |
-| `MISSING_FIRST_LISTING` | `agent` | Follow Section 5 (`agent-browser` Playbook) using `details.browserFallback` to upload the first `.zip`, extract `CWS_EXTENSION_ID`, and re-run `preflight --json` (escalate to `human` only if `agent-browser` is unavailable) |
-| `MISSING_CREDENTIALS` / `ENV_VALIDATION_ERROR` / `AUTH_FAILED` / `INVALID_SERVICE_ACCOUNT` | `human` | **STOP.** Ask human to populate/rotate `CWS_*` or `AMO_*` in `.env` |
+| `MISSING_FIRST_LISTING` | `agent` / `human` | For `chrome`, follow Section 5 (`agent-browser` Playbook) using `details.browserFallback`; for `play` or `apple`, ask human to create the initial app record in Play Console / App Store Connect |
+| `MISSING_PACKAGE_NAME` / `MISSING_APPLE_APP_ID` / `MISSING_BUILD_METADATA` | `agent` | Configure `packageName` / `bundleId` / `appId` or pass `--version-name` and `--build-number` |
+| `MISSING_CREDENTIALS` / `ENV_VALIDATION_ERROR` / `AUTH_FAILED` / `INVALID_SERVICE_ACCOUNT` / `INVALID_PRIVATE_KEY` | `human` | **STOP.** Ask human to populate/rotate `CWS_*`, `AMO_*`, `PLAY_*`, or `ASC_*` in `.env` |
 | `RATE_LIMITED` / `TIMEOUT_ERROR` / `NETWORK_ERROR` | `agent` | Retry once with backoff; if repeated 3 times, escalate |
 | `VERSION_CONFLICT` / `PUBLISH_REJECTED` | `agent` / `human` | Bump manifest version (`VERSION_CONFLICT`) or fix store rejection feedback |
 

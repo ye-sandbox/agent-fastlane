@@ -45,3 +45,22 @@ Publishing browser extensions across Chrome Web Store and Mozilla Add-ons (AMO) 
 - Zero `stack-decisions` exceptions required (`audit.py .` exits 0).
 - Both Node 24 LTS and Node 26 Active LTS extension repositories can execute `agent-fastlane` without engine mismatches.
 - Direct HTTP integration with AMO API v5 yields clean, structured error codes and eliminates legacy `web-ext` transitive dependencies.
+
+---
+
+## ADR-003: Cross-Platform Mobile Store Support (Google Play Publisher v3 & Apple App Store Connect API)
+
+- **Date:** 2026-12-02
+- **Status:** Accepted
+
+### Context
+Mobile releases to Google Play Store and Apple App Store traditionally rely on Ruby-based `fastlane` (`supply` / `deliver` / `pilot`) or macOS-only binaries (`xcrun altool` / `iTMSTransporter`), preventing Linux CI runners or lightweight TypeScript AI-agent toolchains from executing deterministic `--json` preflight, upload, and submission flows.
+
+### Decision
+1. **Google Play Android Publisher API v3 (`src/adapters/play-v3.ts`):** Communicate directly over native `fetch` using Service Account RS256 JWTs (`https://www.googleapis.com/auth/androidpublisher` scope) and transactional edits (`POST /edits` -> `bundles` / `apks` upload -> `tracks/{track}` -> `:commit`), with best-effort `DELETE /edits/{editId}` cleanup on failures.
+2. **Apple App Store Connect API (`src/adapters/asc-v1.ts`):** Communicate directly over native `fetch` using ES256 JWTs signed via `node:crypto` (`dsaEncoding: "ieee-p1363"`, `.p8` key, `ASC_KEY_ID`, `ASC_ISSUER_ID`). Upload `.ipa`/`.pkg` binaries cross-platform via Apple's Build Upload API (`POST /v1/buildUploads` -> `POST /v1/buildUploadFiles` -> chunked `uploadOperations` PUT -> `PATCH /v1/buildUploadFiles/{id}`), and submit releases either to **TestFlight** (`betaBuildLocalizations`, `betaGroups`) or **App Store Review** (`appStoreVersions`, `appStoreVersionLocalizations`, `appStoreReviewDetails`, `reviewSubmissions` with `submitted: true`).
+3. **Standard Toolchain Alignment:** Project detection (`init`) and `preflight` focus on standard Android (`build.gradle*`, `.aab`/`.apk`) and iOS (`.xcodeproj`/`.xcworkspace`, `.ipa`) layouts rather than embedding third-party framework wrappers.
+
+### Consequences
+- Works identically on Linux, macOS, and Windows with zero Ruby, Xcode CLI, or Transporter runtime dependencies for store upload and submission.
+- Preserves the single deterministic `--json` envelope and hermetic `undici` `MockAgent` testability across all four store adapters (`chrome`, `firefox`, `play`, `apple`).
