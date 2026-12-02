@@ -12,6 +12,7 @@ import {
 import type { FetchLike } from "../http/client.js";
 import { type CommandRunner, type QualityGatesSummary, runQualityGates } from "./gates.js";
 import { auditManifests, type ManifestAuditSummary, resolveTargetStores } from "./manifest.js";
+import { auditMobileArtifacts, type MobileAuditSummary } from "./mobile.js";
 import { checkPrivacyPolicyUrl, type PrivacyUrlCheckResult } from "./privacy.js";
 import { auditFirefoxSourceArchive, type SourceArchiveAuditResult } from "./source-archive.js";
 
@@ -52,9 +53,10 @@ function buildFailureEnvelope(params: {
 
 function collectWarnings(
   manifestAudit: ManifestAuditSummary,
+  mobileAudit: MobileAuditSummary,
   privacyResult: PrivacyUrlCheckResult,
 ): string[] {
-  const warnings = [...manifestAudit.warnings];
+  const warnings = [...manifestAudit.warnings, ...mobileAudit.warnings];
   if (privacyResult.warning !== null) {
     warnings.push(privacyResult.warning);
   }
@@ -99,7 +101,8 @@ export async function runPreflight(options: RunPreflightOptions): Promise<CliEnv
       stage: "config",
       actionRequired: "human",
       errorCode: "ENV_VALIDATION_ERROR",
-      nextStep: "Fix invalid CWS_* or AMO_* values in .env or environment variables.",
+      nextStep:
+        "Fix invalid CWS_*, AMO_*, PLAY_*, or ASC_* values in .env or environment variables.",
       details: {
         dryRun: options.dryRun,
         configPath,
@@ -156,6 +159,13 @@ export async function runPreflight(options: RunPreflightOptions): Promise<CliEnv
     scope: options.store,
   });
 
+  const mobileAudit = auditMobileArtifacts({
+    cwd: options.cwd,
+    config,
+    env: validatedEnv,
+    scope: options.store,
+  });
+
   const sourceArchive: SourceArchiveAuditResult | null =
     targetStores.includes("firefox") && config.stores.firefox !== undefined
       ? auditFirefoxSourceArchive({
@@ -164,9 +174,9 @@ export async function runPreflight(options: RunPreflightOptions): Promise<CliEnv
         })
       : null;
 
-  const requirePrivacyRecommendation = manifestAudit.stores.some(
-    (s) => s.store === "chrome" || s.hasHostOrDataPermissions,
-  );
+  const requirePrivacyRecommendation =
+    manifestAudit.stores.some((s) => s.store === "chrome" || s.hasHostOrDataPermissions) ||
+    mobileAudit.checked;
   const privacyPolicy = await checkPrivacyPolicyUrl({
     requireRecommendation: requirePrivacyRecommendation,
     ...(config.privacyPolicyUrl !== undefined ? { privacyPolicyUrl: config.privacyPolicyUrl } : {}),
@@ -175,7 +185,7 @@ export async function runPreflight(options: RunPreflightOptions): Promise<CliEnv
     ...(options.sleep !== undefined ? { sleep: options.sleep } : {}),
   });
 
-  const warnings = collectWarnings(manifestAudit, privacyPolicy);
+  const warnings = collectWarnings(manifestAudit, mobileAudit, privacyPolicy);
   const details: Record<string, unknown> = {
     dryRun: options.dryRun,
     configPath,
@@ -183,6 +193,7 @@ export async function runPreflight(options: RunPreflightOptions): Promise<CliEnv
     targetStores,
     qualityGates,
     manifests: manifestAudit.stores,
+    mobileArtifacts: mobileAudit.checked ? mobileAudit.stores : null,
     sourceArchive,
     privacyPolicy,
     warnings,
@@ -205,6 +216,19 @@ export async function runPreflight(options: RunPreflightOptions): Promise<CliEnv
       errorCode: manifestAudit.errorCode,
       nextStep:
         manifestAudit.nextStep ?? "Resolve manifest policy errors reported in details.manifests.",
+      details,
+    });
+  }
+
+  if (!mobileAudit.ok && mobileAudit.errorCode !== null) {
+    return buildFailureEnvelope({
+      store: options.store,
+      stage: "preflight",
+      actionRequired: mobileAudit.actionRequired,
+      errorCode: mobileAudit.errorCode,
+      nextStep:
+        mobileAudit.nextStep ??
+        "Resolve mobile artifact errors reported in details.mobileArtifacts.",
       details,
     });
   }

@@ -1,7 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { z } from "zod";
 import { MISSING_FIRST_LISTING_NEXT_STEP } from "./browser-fallback.js";
-import type { ChromeStoreConfig, FirefoxStoreConfig } from "./schema.js";
+import type {
+  AppleStoreConfig,
+  ChromeStoreConfig,
+  FirefoxStoreConfig,
+  PlayStoreConfig,
+} from "./schema.js";
 
 const OptionalEnvStringSchema = z.preprocess((value) => {
   if (typeof value !== "string") {
@@ -30,7 +35,26 @@ export const AmoEnvSchema = z.object({
 
 export type AmoEnv = z.infer<typeof AmoEnvSchema>;
 
-export const FastlaneEnvSchema = CwsEnvSchema.extend(AmoEnvSchema.shape);
+export const PlayEnvSchema = z.object({
+  PLAY_PACKAGE_NAME: OptionalEnvStringSchema,
+  PLAY_SERVICE_ACCOUNT_JSON: OptionalEnvStringSchema,
+});
+
+export type PlayEnv = z.infer<typeof PlayEnvSchema>;
+
+export const AscEnvSchema = z.object({
+  ASC_KEY_ID: OptionalEnvStringSchema,
+  ASC_ISSUER_ID: OptionalEnvStringSchema,
+  ASC_PRIVATE_KEY: OptionalEnvStringSchema,
+  ASC_APP_ID: OptionalEnvStringSchema,
+  ASC_BUNDLE_ID: OptionalEnvStringSchema,
+});
+
+export type AscEnv = z.infer<typeof AscEnvSchema>;
+
+export const FastlaneEnvSchema = CwsEnvSchema.extend(AmoEnvSchema.shape)
+  .extend(PlayEnvSchema.shape)
+  .extend(AscEnvSchema.shape);
 
 export type ValidatedEnv = z.infer<typeof FastlaneEnvSchema>;
 
@@ -256,6 +280,112 @@ export function resolveFirefoxCredentials(
   };
 }
 
+export type ResolvedPlayCredentials =
+  | {
+      readonly ok: true;
+      readonly packageName: string;
+      readonly serviceAccountJson: string;
+    }
+  | {
+      readonly ok: false;
+      readonly errorCode: "MISSING_CREDENTIALS";
+      readonly actionRequired: "human";
+      readonly missingKeys: readonly string[];
+      readonly nextStep: string;
+    };
+
+export function resolvePlayCredentials(
+  env: ValidatedEnv,
+  storeConfig?: PlayStoreConfig,
+): ResolvedPlayCredentials {
+  const packageName = env.PLAY_PACKAGE_NAME ?? storeConfig?.packageName;
+  const missing: string[] = [];
+
+  if (packageName === undefined) {
+    missing.push("PLAY_PACKAGE_NAME");
+  }
+  if (env.PLAY_SERVICE_ACCOUNT_JSON === undefined) {
+    missing.push("PLAY_SERVICE_ACCOUNT_JSON");
+  }
+
+  if (
+    missing.length > 0 ||
+    packageName === undefined ||
+    env.PLAY_SERVICE_ACCOUNT_JSON === undefined
+  ) {
+    return {
+      ok: false,
+      errorCode: "MISSING_CREDENTIALS",
+      actionRequired: "human",
+      missingKeys: missing,
+      nextStep: `Set ${missing.join(", ")} (or stores.play.packageName for packageName) in .env or CI secrets before accessing Google Play Android Publisher API v3.`,
+    };
+  }
+
+  return {
+    ok: true,
+    packageName,
+    serviceAccountJson: env.PLAY_SERVICE_ACCOUNT_JSON,
+  };
+}
+
+export type ResolvedAppleCredentials =
+  | {
+      readonly ok: true;
+      readonly keyId: string;
+      readonly issuerId: string;
+      readonly privateKey: string;
+      readonly appId: string | undefined;
+      readonly bundleId: string | undefined;
+    }
+  | {
+      readonly ok: false;
+      readonly errorCode: "MISSING_CREDENTIALS";
+      readonly actionRequired: "human";
+      readonly missingKeys: readonly string[];
+      readonly nextStep: string;
+    };
+
+export function resolveAppleCredentials(
+  env: ValidatedEnv,
+  storeConfig?: AppleStoreConfig,
+): ResolvedAppleCredentials {
+  const missing: string[] = [];
+  if (env.ASC_KEY_ID === undefined) {
+    missing.push("ASC_KEY_ID");
+  }
+  if (env.ASC_ISSUER_ID === undefined) {
+    missing.push("ASC_ISSUER_ID");
+  }
+  if (env.ASC_PRIVATE_KEY === undefined) {
+    missing.push("ASC_PRIVATE_KEY");
+  }
+
+  if (
+    missing.length > 0 ||
+    env.ASC_KEY_ID === undefined ||
+    env.ASC_ISSUER_ID === undefined ||
+    env.ASC_PRIVATE_KEY === undefined
+  ) {
+    return {
+      ok: false,
+      errorCode: "MISSING_CREDENTIALS",
+      actionRequired: "human",
+      missingKeys: missing,
+      nextStep: `Generate an App Store Connect API Key (.p8) and set ${missing.join(", ")} in .env or CI secrets.`,
+    };
+  }
+
+  return {
+    ok: true,
+    keyId: env.ASC_KEY_ID,
+    issuerId: env.ASC_ISSUER_ID,
+    privateKey: env.ASC_PRIVATE_KEY,
+    appId: env.ASC_APP_ID ?? storeConfig?.appId,
+    bundleId: env.ASC_BUNDLE_ID ?? storeConfig?.bundleId,
+  };
+}
+
 export interface EnvPresenceSummary {
   readonly chrome: {
     readonly authMode: ChromeAuthMode | "none";
@@ -265,6 +395,15 @@ export interface EnvPresenceSummary {
   readonly firefox: {
     readonly configured: boolean;
     readonly hasAddonId: boolean;
+  };
+  readonly play: {
+    readonly configured: boolean;
+    readonly hasPackageName: boolean;
+  };
+  readonly apple: {
+    readonly configured: boolean;
+    readonly hasAppId: boolean;
+    readonly hasBundleId: boolean;
   };
 }
 
@@ -289,6 +428,18 @@ export function summarizeEnvPresence(env: ValidatedEnv): EnvPresenceSummary {
     firefox: {
       configured: env.AMO_API_KEY !== undefined && env.AMO_API_SECRET !== undefined,
       hasAddonId: env.AMO_ADDON_ID !== undefined,
+    },
+    play: {
+      configured: env.PLAY_SERVICE_ACCOUNT_JSON !== undefined,
+      hasPackageName: env.PLAY_PACKAGE_NAME !== undefined,
+    },
+    apple: {
+      configured:
+        env.ASC_KEY_ID !== undefined &&
+        env.ASC_ISSUER_ID !== undefined &&
+        env.ASC_PRIVATE_KEY !== undefined,
+      hasAppId: env.ASC_APP_ID !== undefined,
+      hasBundleId: env.ASC_BUNDLE_ID !== undefined,
     },
   };
 }

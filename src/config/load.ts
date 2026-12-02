@@ -103,7 +103,7 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadConfigResult {
       errorCode: "CONFIG_VALIDATION_ERROR",
       message: `Configuration at "${configPath}" failed schema validation (${issues.length} issue${issues.length === 1 ? "" : "s"}).`,
       nextStep:
-        "Fix the reported fields in agent-fastlane.config.json. Never store credentials or secrets in the config file; place CWS_* and AMO_* secrets in .env.",
+        "Fix the reported fields in agent-fastlane.config.json. Never store credentials or secrets in the config file; place CWS_*, AMO_*, PLAY_*, and ASC_* secrets in .env.",
       issues,
     };
   }

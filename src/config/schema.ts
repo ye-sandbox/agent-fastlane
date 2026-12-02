@@ -3,7 +3,7 @@ import { z } from "zod";
 export const CONFIG_SCHEMA_VERSION = 1 as const;
 export const DEFAULT_CONFIG_FILENAME = "agent-fastlane.config.json";
 
-export const ProjectFrameworkSchema = z.enum(["wxt", "vite", "mv3"]);
+export const ProjectFrameworkSchema = z.enum(["wxt", "vite", "mv3", "android", "ios", "mobile"]);
 export type ProjectFramework = z.infer<typeof ProjectFrameworkSchema>;
 
 export const PackageManagerSchema = z.enum(["pnpm", "npm", "yarn", "bun"]);
@@ -14,6 +14,20 @@ export type ChromePublishTarget = z.infer<typeof ChromePublishTargetSchema>;
 
 export const FirefoxChannelSchema = z.enum(["listed", "unlisted"]);
 export type FirefoxChannel = z.infer<typeof FirefoxChannelSchema>;
+
+export const PlayArtifactTypeSchema = z.enum(["aab", "apk"]);
+export type PlayArtifactType = z.infer<typeof PlayArtifactTypeSchema>;
+
+export const PLAY_STANDARD_TRACKS = ["internal", "alpha", "beta", "production"] as const;
+
+export const PlayReleaseStatusSchema = z.enum(["draft", "inProgress", "halted", "completed"]);
+export type PlayReleaseStatus = z.infer<typeof PlayReleaseStatusSchema>;
+
+export const ApplePlatformSchema = z.enum(["IOS", "MAC_OS", "TV_OS", "VISION_OS"]);
+export type ApplePlatform = z.infer<typeof ApplePlatformSchema>;
+
+export const AppleDistributionSchema = z.enum(["testflight", "appstore"]);
+export type AppleDistribution = z.infer<typeof AppleDistributionSchema>;
 
 const NonEmptyStringSchema = z.string().trim().min(1);
 
@@ -59,15 +73,55 @@ export const FirefoxStoreConfigSchema = z
 
 export type FirefoxStoreConfig = z.infer<typeof FirefoxStoreConfigSchema>;
 
+export const PlayStoreConfigSchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    artifactPath: NonEmptyStringSchema,
+    artifactType: PlayArtifactTypeSchema.default("aab"),
+    packageName: NonEmptyStringSchema.optional(),
+    track: NonEmptyStringSchema.default("internal"),
+    releaseStatus: PlayReleaseStatusSchema.default("completed"),
+    defaultLocale: NonEmptyStringSchema.default("en-US"),
+    buildCommand: NonEmptyStringSchema.optional(),
+  })
+  .strict();
+
+export type PlayStoreConfig = z.infer<typeof PlayStoreConfigSchema>;
+
+export const AppleStoreConfigSchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    artifactPath: NonEmptyStringSchema,
+    platform: ApplePlatformSchema.default("IOS"),
+    bundleId: NonEmptyStringSchema.optional(),
+    appId: NonEmptyStringSchema.optional(),
+    distribution: AppleDistributionSchema.default("appstore"),
+    defaultLocale: NonEmptyStringSchema.default("en-US"),
+    betaGroupIds: z.array(NonEmptyStringSchema).optional(),
+    buildCommand: NonEmptyStringSchema.optional(),
+  })
+  .strict();
+
+export type AppleStoreConfig = z.infer<typeof AppleStoreConfigSchema>;
+
 export const StoresConfigSchema = z
   .object({
     chrome: ChromeStoreConfigSchema.optional(),
     firefox: FirefoxStoreConfigSchema.optional(),
+    play: PlayStoreConfigSchema.optional(),
+    apple: AppleStoreConfigSchema.optional(),
   })
   .strict()
-  .refine((stores) => stores.chrome !== undefined || stores.firefox !== undefined, {
-    message: "At least one store target (chrome or firefox) must be configured.",
-  });
+  .refine(
+    (stores) =>
+      stores.chrome !== undefined ||
+      stores.firefox !== undefined ||
+      stores.play !== undefined ||
+      stores.apple !== undefined,
+    {
+      message: "At least one store target (chrome, firefox, play, or apple) must be configured.",
+    },
+  );
 
 export type StoresConfig = z.infer<typeof StoresConfigSchema>;
 

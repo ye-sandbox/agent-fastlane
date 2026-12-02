@@ -1,18 +1,20 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import {
   type AgentFastlaneConfig,
   AgentFastlaneConfigSchema,
+  type AppleStoreConfig,
   type ChromeStoreConfig,
   CONFIG_SCHEMA_VERSION,
   type FirefoxStoreConfig,
   type PackageManager,
+  type PlayStoreConfig,
   type ProjectFramework,
   type QualityGates,
   type StoresConfig,
 } from "../config/schema.js";
-import type { StoreScope } from "../envelope.js";
+import type { StoreScope, TargetStore } from "../envelope.js";
 
 const PackageJsonSchema = z.object({
   name: z.string().trim().min(1).optional(),
@@ -64,6 +66,201 @@ const VITE_EXTENSION_PACKAGES = [
   "vite-plugin-browser-extension",
   "vite",
 ] as const;
+
+const ANDROID_GRADLE_CANDIDATES = [
+  "android/app/build.gradle.kts",
+  "android/app/build.gradle",
+  "app/build.gradle.kts",
+  "app/build.gradle",
+] as const;
+
+const ANDROID_MANIFEST_CANDIDATES = [
+  "android/app/src/main/AndroidManifest.xml",
+  "app/src/main/AndroidManifest.xml",
+] as const;
+
+interface AndroidDetection {
+  readonly detected: boolean;
+  readonly hasAndroidSubdir: boolean;
+  readonly packageName: string | undefined;
+  readonly gradlewPath: string | undefined;
+}
+
+interface IosDetection {
+  readonly detected: boolean;
+  readonly hasIosSubdir: boolean;
+  readonly bundleId: string | undefined;
+  readonly projectName: string | undefined;
+}
+
+function findMatchingDirEntry(dirPath: string, suffix: string): string | undefined {
+  if (!existsSync(dirPath)) {
+    return undefined;
+  }
+  try {
+    const entries = readdirSync(dirPath);
+    return entries.find((entry) => entry.endsWith(suffix));
+  } catch {
+    return undefined;
+  }
+}
+
+function extractAndroidPackageName(cwd: string, detectedFiles: string[]): string | undefined {
+  for (const candidate of ANDROID_GRADLE_CANDIDATES) {
+    const fullPath = join(cwd, candidate);
+    if (!existsSync(fullPath)) {
+      continue;
+    }
+    detectedFiles.push(candidate);
+    try {
+      const content = readFileSync(fullPath, "utf8");
+      const match = content.match(/\bapplicationId\s*(?:=\s*)?["']([A-Za-z][A-Za-z0-9_.]*)["']/);
+      if (match?.[1] !== undefined) {
+        return match[1];
+      }
+    } catch {
+      // Ignore unreadable gradle file
+    }
+  }
+
+  for (const candidate of ANDROID_MANIFEST_CANDIDATES) {
+    const fullPath = join(cwd, candidate);
+    if (!existsSync(fullPath)) {
+      continue;
+    }
+    detectedFiles.push(candidate);
+    try {
+      const content = readFileSync(fullPath, "utf8");
+      const match = content.match(/\bpackage\s*=\s*["']([A-Za-z][A-Za-z0-9_.]*)["']/);
+      if (match?.[1] !== undefined) {
+        return match[1];
+      }
+    } catch {
+      // Ignore unreadable manifest file
+    }
+  }
+
+  return undefined;
+}
+
+function detectAndroidProject(cwd: string, detectedFiles: string[]): AndroidDetection {
+  const hasAndroidSubdir = existsSync(join(cwd, "android"));
+  const gradlewPath = existsSync(join(cwd, "android", "gradlew"))
+    ? "./android/gradlew"
+    : existsSync(join(cwd, "gradlew"))
+      ? "./gradlew"
+      : undefined;
+  if (gradlewPath === "./android/gradlew") {
+    detectedFiles.push("android/gradlew");
+  } else if (gradlewPath === "./gradlew") {
+    detectedFiles.push("gradlew");
+  }
+
+  const packageName = extractAndroidPackageName(cwd, detectedFiles);
+  const detected =
+    packageName !== undefined ||
+    gradlewPath !== undefined ||
+    ANDROID_GRADLE_CANDIDATES.some((p) => existsSync(join(cwd, p))) ||
+    ANDROID_MANIFEST_CANDIDATES.some((p) => existsSync(join(cwd, p)));
+
+  return {
+    detected,
+    hasAndroidSubdir,
+    packageName,
+    gradlewPath,
+  };
+}
+
+function extractPlistStringValue(content: string, key: string): string | undefined {
+  const regex = new RegExp(`<key>\\s*${key}\\s*</key>\\s*<string>\\s*([^<$][^<]*)\\s*</string>`);
+  const match = content.match(regex);
+  const value = match?.[1]?.trim();
+  return value && value.length > 0 ? value : undefined;
+}
+
+function detectIosProject(cwd: string, detectedFiles: string[]): IosDetection {
+  const hasIosSubdir = existsSync(join(cwd, "ios"));
+  const iosRoot = hasIosSubdir ? join(cwd, "ios") : cwd;
+  const prefix = hasIosSubdir ? "ios/" : "";
+
+  const xcodeproj =
+    findMatchingDirEntry(iosRoot, ".xcworkspace") ?? findMatchingDirEntry(iosRoot, ".xcodeproj");
+  if (xcodeproj !== undefined) {
+    detectedFiles.push(`${prefix}${xcodeproj}`);
+  }
+
+  const exportOptionsRel = existsSync(join(cwd, "ios", "ExportOptions.plist"))
+    ? "ios/ExportOptions.plist"
+    : existsSync(join(cwd, "ExportOptions.plist"))
+      ? "ExportOptions.plist"
+      : undefined;
+  if (exportOptionsRel !== undefined) {
+    detectedFiles.push(exportOptionsRel);
+  }
+
+  const podfileRel = existsSync(join(cwd, "ios", "Podfile"))
+    ? "ios/Podfile"
+    : existsSync(join(cwd, "Podfile"))
+      ? "Podfile"
+      : undefined;
+  if (podfileRel !== undefined) {
+    detectedFiles.push(podfileRel);
+  }
+
+  let bundleId: string | undefined;
+  const projectName = xcodeproj?.replace(/\.(xcodeproj|xcworkspace)$/, "");
+  const infoPlistCandidates = [
+    ...(projectName !== undefined ? [`${prefix}${projectName}/Info.plist`] : []),
+    `${prefix}Info.plist`,
+  ];
+  for (const rel of infoPlistCandidates) {
+    const fullPath = join(cwd, rel);
+    if (!existsSync(fullPath)) {
+      continue;
+    }
+    detectedFiles.push(rel);
+    try {
+      const content = readFileSync(fullPath, "utf8");
+      bundleId = extractPlistStringValue(content, "CFBundleIdentifier");
+      if (bundleId !== undefined) {
+        break;
+      }
+    } catch {
+      // Ignore unreadable Info.plist
+    }
+  }
+
+  const detected =
+    xcodeproj !== undefined || exportOptionsRel !== undefined || podfileRel !== undefined;
+
+  return {
+    detected,
+    hasIosSubdir,
+    bundleId,
+    projectName,
+  };
+}
+
+function scopeTargetsStore(
+  scope: StoreScope,
+  target: TargetStore,
+  framework: ProjectFramework,
+): boolean {
+  if (scope === "all") {
+    if (framework === "android") {
+      return target === "play";
+    }
+    if (framework === "ios") {
+      return target === "apple";
+    }
+    if (framework === "mobile") {
+      return target === "play" || target === "apple";
+    }
+    return target === "chrome" || target === "firefox";
+  }
+
+  return scope.split(",").includes(target);
+}
 
 export interface ProjectDetectionResult {
   readonly framework: ProjectFramework;
@@ -228,8 +425,10 @@ function buildStoresConfig(params: {
   readonly store: StoreScope;
   readonly manifestPath: string | undefined;
   readonly geckoAddonId: string | undefined;
+  readonly android: AndroidDetection;
+  readonly ios: IosDetection;
 }): StoresConfig {
-  const { framework, pm, scripts, store, manifestPath, geckoAddonId } = params;
+  const { framework, pm, scripts, store, manifestPath, geckoAddonId, android, ios } = params;
 
   let chrome: ChromeStoreConfig | undefined;
   let firefox: FirefoxStoreConfig | undefined;
@@ -314,9 +513,42 @@ function buildStoresConfig(params: {
     };
   }
 
+  const playBuild =
+    pickScriptCommand(pm, scripts, ["bundle:android", "build:android"]) ??
+    (android.gradlewPath !== undefined ? `${android.gradlewPath} bundleRelease` : undefined);
+  const playArtifactPath = android.hasAndroidSubdir
+    ? "android/app/build/outputs/bundle/release/*.aab"
+    : android.detected
+      ? "app/build/outputs/bundle/release/*.aab"
+      : "build/*.aab";
+  const play: PlayStoreConfig = {
+    enabled: true,
+    artifactPath: playArtifactPath,
+    artifactType: "aab",
+    ...(android.packageName !== undefined ? { packageName: android.packageName } : {}),
+    track: "internal",
+    releaseStatus: "completed",
+    defaultLocale: "en-US",
+    ...(playBuild !== undefined ? { buildCommand: playBuild } : {}),
+  };
+
+  const appleBuild = pickScriptCommand(pm, scripts, ["archive:ios", "build:ios"]);
+  const appleArtifactPath = ios.hasIosSubdir ? "ios/build/*.ipa" : "build/*.ipa";
+  const apple: AppleStoreConfig = {
+    enabled: true,
+    artifactPath: appleArtifactPath,
+    platform: "IOS",
+    ...(ios.bundleId !== undefined ? { bundleId: ios.bundleId } : {}),
+    distribution: "appstore",
+    defaultLocale: "en-US",
+    ...(appleBuild !== undefined ? { buildCommand: appleBuild } : {}),
+  };
+
   return {
-    ...(store === "all" || store === "chrome" ? { chrome } : {}),
-    ...(store === "all" || store === "firefox" ? { firefox } : {}),
+    ...(scopeTargetsStore(store, "chrome", framework) ? { chrome } : {}),
+    ...(scopeTargetsStore(store, "firefox", framework) ? { firefox } : {}),
+    ...(scopeTargetsStore(store, "play", framework) ? { play } : {}),
+    ...(scopeTargetsStore(store, "apple", framework) ? { apple } : {}),
   };
 }
 
@@ -340,6 +572,14 @@ export function detectExtensionProject(
   }
 
   const detectedManifest = detectManifest(cwd, detectedFiles);
+  const android = detectAndroidProject(cwd, detectedFiles);
+  const ios = detectIosProject(cwd, detectedFiles);
+
+  const scopeParts = store === "all" ? [] : store.split(",");
+  const onlyPlayRequested = scopeParts.length === 1 && scopeParts[0] === "play";
+  const onlyAppleRequested = scopeParts.length === 1 && scopeParts[0] === "apple";
+  const onlyMobileRequested =
+    scopeParts.length > 0 && scopeParts.every((part) => part === "play" || part === "apple");
 
   let framework: ProjectFramework;
   if (wxtConfig !== undefined || hasDependency(pkg, "wxt")) {
@@ -349,13 +589,9 @@ export function detectExtensionProject(
     VITE_EXTENSION_PACKAGES.some((dep) => hasDependency(pkg, dep))
   ) {
     framework = "vite";
-  } else {
+  } else if (detectedManifest !== null) {
     framework = "mv3";
-    if (detectedManifest === null) {
-      warnings.push(
-        "No wxt.config.*, vite.config.*, or manifest.json was found; defaulted to plain MV3 layout (manifest.json).",
-      );
-    } else if (
+    if (
       detectedManifest.manifest.manifest_version !== undefined &&
       detectedManifest.manifest.manifest_version !== 3
     ) {
@@ -363,10 +599,27 @@ export function detectExtensionProject(
         `Detected ${detectedManifest.path} with manifest_version=${detectedManifest.manifest.manifest_version}; Chrome Web Store requires Manifest V3.`,
       );
     }
+  } else if (android.detected && ios.detected) {
+    framework = "mobile";
+  } else if (android.detected) {
+    framework = "android";
+  } else if (ios.detected) {
+    framework = "ios";
+  } else if (onlyPlayRequested) {
+    framework = "android";
+  } else if (onlyAppleRequested) {
+    framework = "ios";
+  } else if (onlyMobileRequested) {
+    framework = "mobile";
+  } else {
+    framework = "mv3";
+    warnings.push(
+      "No wxt.config.*, vite.config.*, manifest.json, Android, or iOS project files were found; defaulted to plain MV3 layout (manifest.json).",
+    );
   }
 
-  const rawName = pkg?.name ?? detectedManifest?.manifest.name ?? basename(cwd);
-  const name = rawName.trim().length > 0 ? rawName.trim() : "web-extension";
+  const rawName = pkg?.name ?? detectedManifest?.manifest.name ?? ios.projectName ?? basename(cwd);
+  const name = rawName.trim().length > 0 ? rawName.trim() : "app-package";
   const geckoAddonId = detectedManifest?.manifest.browser_specific_settings?.gecko?.id;
 
   const gitignorePath = join(cwd, ".gitignore");
@@ -396,6 +649,8 @@ export function detectExtensionProject(
       store,
       manifestPath: detectedManifest?.path,
       geckoAddonId,
+      android,
+      ios,
     }),
   });
 
@@ -407,3 +662,5 @@ export function detectExtensionProject(
     config,
   };
 }
+
+export const detectProject = detectExtensionProject;

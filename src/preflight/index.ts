@@ -19,6 +19,13 @@ export {
   type TargetStore,
 } from "./manifest.js";
 export {
+  auditMobileArtifacts,
+  type MobileAuditSummary,
+  type MobileFinding,
+  type MobileStore,
+  type MobileStoreAuditResult,
+} from "./mobile.js";
+export {
   type CheckPrivacyPolicyUrlOptions,
   checkPrivacyPolicyUrl,
   type PrivacyUrlCheckResult,

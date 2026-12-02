@@ -1,5 +1,6 @@
 import { globSync, statSync } from "node:fs";
 import { resolve } from "node:path";
+import type { TargetStore } from "../envelope.js";
 import type { ChromeStoreConfig } from "./schema.js";
 
 export const CWS_DEVELOPER_DASHBOARD_URL = "https://chrome.google.com/webstore/devconsole";
@@ -32,7 +33,7 @@ export type ResolvedArtifactPath =
 export function resolveArtifactPath(
   cwd: string,
   configuredPath: string,
-  store: "chrome" | "firefox",
+  store: TargetStore,
 ): ResolvedArtifactPath {
   const trimmed = configuredPath.trim();
   if (!GLOB_PATTERN_CHARS.test(trimmed)) {

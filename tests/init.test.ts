@@ -9,7 +9,7 @@ import {
   loadConfig,
 } from "../src/config/index.js";
 import { CliEnvelopeSchema } from "../src/envelope.js";
-import { detectExtensionProject, runInit } from "../src/init/index.js";
+import { detectExtensionProject, detectProject, runInit } from "../src/init/index.js";
 
 const tempDirs: string[] = [];
 
@@ -181,6 +181,59 @@ describe("detectExtensionProject", () => {
 
     const detected = detectExtensionProject(dir);
     expect(detected.warnings.some((w) => w.includes(".env"))).toBe(true);
+  });
+
+  it("detects standard Android, iOS, and dual mobile projects cleanly", () => {
+    const androidDir = makeTempDir();
+    mkdirSync(join(androidDir, "android", "app"), { recursive: true });
+    writeFileSync(join(androidDir, "android", "gradlew"), "#!/bin/sh\n", "utf8");
+    writeFileSync(
+      join(androidDir, "android", "app", "build.gradle.kts"),
+      'android {\n  defaultConfig {\n    applicationId = "com.example.androidapp"\n  }\n}\n',
+      "utf8",
+    );
+
+    const detectedAndroid = detectProject(androidDir);
+    expect(detectedAndroid.framework).toBe("android");
+    expect(detectedAndroid.config.stores.chrome).toBeUndefined();
+    expect(detectedAndroid.config.stores.firefox).toBeUndefined();
+    expect(detectedAndroid.config.stores.play).toEqual({
+      enabled: true,
+      artifactPath: "android/app/build/outputs/bundle/release/*.aab",
+      artifactType: "aab",
+      packageName: "com.example.androidapp",
+      track: "internal",
+      releaseStatus: "completed",
+      defaultLocale: "en-US",
+      buildCommand: "./android/gradlew bundleRelease",
+    });
+
+    const mobileDir = makeTempDir();
+    mkdirSync(join(mobileDir, "android", "app"), { recursive: true });
+    mkdirSync(join(mobileDir, "ios", "SampleApp.xcodeproj"), { recursive: true });
+    mkdirSync(join(mobileDir, "ios", "SampleApp"), { recursive: true });
+    writeFileSync(
+      join(mobileDir, "android", "app", "build.gradle"),
+      'defaultConfig { applicationId "com.example.dualapp" }\n',
+      "utf8",
+    );
+    writeFileSync(
+      join(mobileDir, "ios", "SampleApp", "Info.plist"),
+      "<plist><dict><key>CFBundleIdentifier</key><string>com.example.dualapp.ios</string></dict></plist>",
+      "utf8",
+    );
+
+    const detectedMobile = detectProject(mobileDir);
+    expect(detectedMobile.framework).toBe("mobile");
+    expect(detectedMobile.config.stores.play?.packageName).toBe("com.example.dualapp");
+    expect(detectedMobile.config.stores.apple).toEqual({
+      enabled: true,
+      artifactPath: "ios/build/*.ipa",
+      platform: "IOS",
+      bundleId: "com.example.dualapp.ios",
+      distribution: "appstore",
+      defaultLocale: "en-US",
+    });
   });
 });
 

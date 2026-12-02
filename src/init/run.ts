@@ -105,7 +105,7 @@ export function runInit(options: RunInitOptions): CliEnvelope {
     actionRequired: "none",
     errorCode: null,
     nextStep:
-      "Review generated agent-fastlane.config.json, configure CWS_* / AMO_* secrets in .env (gitignored), and run `agent-fastlane preflight --json`.",
+      "Review generated agent-fastlane.config.json, configure CWS_* / AMO_* / PLAY_* / ASC_* secrets in .env (gitignored), and run `agent-fastlane preflight --json`.",
     details: {
       dryRun: false,
       written: true,

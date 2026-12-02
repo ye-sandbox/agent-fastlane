@@ -8,9 +8,14 @@ import type {
   ChromeStoreConfig,
   FirefoxStoreConfig,
 } from "../config/schema.js";
-import { type ActionRequired, type StoreScope, scrubString } from "../envelope.js";
+import {
+  type ActionRequired,
+  type StoreScope,
+  scrubString,
+  type TargetStore,
+} from "../envelope.js";
 
-export type TargetStore = "chrome" | "firefox";
+export type { TargetStore } from "../envelope.js";
 
 export interface ManifestFinding {
   readonly store: TargetStore;
@@ -94,13 +99,22 @@ export function resolveTargetStores(
   config: AgentFastlaneConfig,
   scope: StoreScope,
 ): readonly TargetStore[] {
+  const requested = scope === "all" ? null : new Set(scope.split(",").map((part) => part.trim()));
   const targets: TargetStore[] = [];
-  if ((scope === "all" || scope === "chrome") && config.stores.chrome?.enabled) {
+
+  if ((requested === null || requested.has("chrome")) && config.stores.chrome?.enabled) {
     targets.push("chrome");
   }
-  if ((scope === "all" || scope === "firefox") && config.stores.firefox?.enabled) {
+  if ((requested === null || requested.has("firefox")) && config.stores.firefox?.enabled) {
     targets.push("firefox");
   }
+  if ((requested === null || requested.has("play")) && config.stores.play?.enabled) {
+    targets.push("play");
+  }
+  if ((requested === null || requested.has("apple")) && config.stores.apple?.enabled) {
+    targets.push("apple");
+  }
+
   return targets;
 }
 
@@ -547,6 +561,17 @@ export function auditManifests(params: {
         }),
       );
     }
+  }
+
+  if (stores.length === 0) {
+    return {
+      ok: true,
+      errorCode: null,
+      actionRequired: "none",
+      nextStep: null,
+      stores: [],
+      warnings: [],
+    };
   }
 
   const errors = stores.flatMap((s) => s.findings.filter((f) => f.severity === "error"));

@@ -504,4 +504,108 @@ describe("runPreflight & CLI preflight wiring", () => {
       errorCode: null,
     });
   });
+
+  it("validates Play Store (.aab) and Apple App Store (.ipa) mobile artifacts cleanly", async () => {
+    const dir = makeTempDir();
+    mkdirSync(join(dir, "build"), { recursive: true });
+    writeFileSync(
+      join(dir, "build", "app-release.aab"),
+      buildStoredZipBuffer([
+        { name: "BundleConfig.pb", content: "bundle" },
+        { name: "base/manifest/AndroidManifest.xml", content: "manifest" },
+      ]),
+    );
+    writeFileSync(
+      join(dir, "build", "MyApp.ipa"),
+      buildStoredZipBuffer([
+        { name: "Payload/MyApp.app/Info.plist", content: "<plist/>" },
+        { name: "Payload/MyApp.app/MyApp", content: "bin" },
+      ]),
+    );
+    writeFileSync(
+      join(dir, DEFAULT_CONFIG_FILENAME),
+      JSON.stringify({
+        schemaVersion: 1,
+        name: "mobile-release",
+        framework: "mobile",
+        packageManager: "pnpm",
+        privacyPolicyUrl: "https://privacy.ye-sandbox.dev/mobile",
+        stores: {
+          play: {
+            artifactPath: "build/*.aab",
+            packageName: "com.example.mobile",
+          },
+          apple: {
+            artifactPath: "build/*.ipa",
+            bundleId: "com.example.mobile",
+          },
+        },
+      }),
+      "utf8",
+    );
+
+    const pool = getMockAgent().get("https://privacy.ye-sandbox.dev");
+    pool.intercept({ path: "/mobile", method: "HEAD" }).reply(200, "");
+
+    const envelope = await runPreflight({
+      cwd: dir,
+      store: "play,apple",
+      dryRun: true,
+      env: {},
+    });
+
+    expect(envelope).toMatchObject({
+      ok: true,
+      command: "preflight",
+      store: "play,apple",
+      stage: "preflight",
+      status: "DRY_RUN_OK",
+      actionRequired: "none",
+      errorCode: null,
+    });
+    expect(Array.isArray(envelope.details.mobileArtifacts)).toBe(true);
+    expect((envelope.details.mobileArtifacts as unknown[]).length).toBe(2);
+  });
+
+  it("fails mobile preflight with INVALID_ARTIFACT when .aab or .ipa structure is invalid", async () => {
+    const dir = makeTempDir();
+    mkdirSync(join(dir, "build"), { recursive: true });
+    writeFileSync(
+      join(dir, "build", "bad.ipa"),
+      buildStoredZipBuffer([{ name: "README.txt", content: "not an ipa" }]),
+    );
+    writeFileSync(
+      join(dir, DEFAULT_CONFIG_FILENAME),
+      JSON.stringify({
+        schemaVersion: 1,
+        name: "ios-bad",
+        framework: "ios",
+        packageManager: "pnpm",
+        stores: {
+          apple: {
+            artifactPath: "build/bad.ipa",
+            bundleId: "com.example.bad",
+          },
+        },
+      }),
+      "utf8",
+    );
+
+    const envelope = await runPreflight({
+      cwd: dir,
+      store: "apple",
+      dryRun: true,
+      env: {},
+    });
+
+    expect(envelope).toMatchObject({
+      ok: false,
+      command: "preflight",
+      store: "apple",
+      stage: "preflight",
+      status: "FAILED",
+      actionRequired: "agent",
+      errorCode: "INVALID_ARTIFACT",
+    });
+  });
 });

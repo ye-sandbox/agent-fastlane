@@ -8,8 +8,10 @@ import {
   loadConfig,
   loadValidatedEnv,
   parseDotenvContent,
+  resolveAppleCredentials,
   resolveChromeCredentials,
   resolveFirefoxCredentials,
+  resolvePlayCredentials,
   summarizeEnvPresence,
 } from "../src/config/index.js";
 
@@ -56,6 +58,43 @@ describe("AgentFastlaneConfigSchema", () => {
     expect(parsed.stores.chrome?.publishTarget).toBe("default");
     expect(parsed.stores.firefox?.channel).toBe("listed");
     expect(parsed.stores.firefox?.requiresSourceArchive).toBe(true);
+  });
+
+  it("parses valid Play Store and Apple App Store mobile configurations with defaults", () => {
+    const parsed = AgentFastlaneConfigSchema.parse({
+      schemaVersion: 1,
+      name: "mobile-app",
+      framework: "mobile",
+      packageManager: "pnpm",
+      stores: {
+        play: {
+          artifactPath: "android/app/build/outputs/bundle/release/*.aab",
+          packageName: "com.example.mobile",
+        },
+        apple: {
+          artifactPath: "ios/build/*.ipa",
+          bundleId: "com.example.mobile",
+        },
+      },
+    });
+
+    expect(parsed.stores.play).toEqual({
+      enabled: true,
+      artifactPath: "android/app/build/outputs/bundle/release/*.aab",
+      artifactType: "aab",
+      packageName: "com.example.mobile",
+      track: "internal",
+      releaseStatus: "completed",
+      defaultLocale: "en-US",
+    });
+    expect(parsed.stores.apple).toEqual({
+      enabled: true,
+      artifactPath: "ios/build/*.ipa",
+      platform: "IOS",
+      bundleId: "com.example.mobile",
+      distribution: "appstore",
+      defaultLocale: "en-US",
+    });
   });
 
   it("rejects unknown or secret keys placed inside agent-fastlane.config.json", () => {
@@ -327,6 +366,15 @@ describe("validated environment & credential resolvers", () => {
         configured: true,
         hasAddonId: false,
       },
+      play: {
+        configured: false,
+        hasPackageName: false,
+      },
+      apple: {
+        configured: false,
+        hasAppId: false,
+        hasBundleId: false,
+      },
     });
 
     const serialized = JSON.stringify(summary);
@@ -344,6 +392,71 @@ describe("validated environment & credential resolvers", () => {
       errorCode: "MISSING_CREDENTIALS",
       actionRequired: "human",
       missingKeys: ["AMO_API_KEY", "AMO_API_SECRET"],
+    });
+  });
+
+  it("resolves Play Store and Apple App Store credentials and reports missing keys", () => {
+    const emptyEnv = loadValidatedEnv({ env: {} });
+    expect(resolvePlayCredentials(emptyEnv)).toMatchObject({
+      ok: false,
+      errorCode: "MISSING_CREDENTIALS",
+      actionRequired: "human",
+      missingKeys: ["PLAY_PACKAGE_NAME", "PLAY_SERVICE_ACCOUNT_JSON"],
+    });
+    expect(resolveAppleCredentials(emptyEnv)).toMatchObject({
+      ok: false,
+      errorCode: "MISSING_CREDENTIALS",
+      actionRequired: "human",
+      missingKeys: ["ASC_KEY_ID", "ASC_ISSUER_ID", "ASC_PRIVATE_KEY"],
+    });
+
+    const mobileEnv = loadValidatedEnv({
+      env: {
+        PLAY_SERVICE_ACCOUNT_JSON: '{"type":"service_account"}',
+        ASC_KEY_ID: "KEY1234567",
+        ASC_ISSUER_ID: "issuer-uuid-123",
+        ASC_PRIVATE_KEY: "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----",
+        ASC_APP_ID: "6730001112",
+      },
+    });
+
+    expect(
+      resolvePlayCredentials(mobileEnv, {
+        enabled: true,
+        artifactPath: "app-release.aab",
+        artifactType: "aab",
+        packageName: "com.example.app",
+        track: "internal",
+        releaseStatus: "completed",
+        defaultLocale: "en-US",
+      }),
+    ).toEqual({
+      ok: true,
+      packageName: "com.example.app",
+      serviceAccountJson: '{"type":"service_account"}',
+    });
+
+    expect(
+      resolveAppleCredentials(mobileEnv, {
+        enabled: true,
+        artifactPath: "app.ipa",
+        platform: "IOS",
+        bundleId: "com.example.app",
+        distribution: "appstore",
+        defaultLocale: "en-US",
+      }),
+    ).toEqual({
+      ok: true,
+      keyId: "KEY1234567",
+      issuerId: "issuer-uuid-123",
+      privateKey: "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----",
+      appId: "6730001112",
+      bundleId: "com.example.app",
+    });
+
+    expect(summarizeEnvPresence(mobileEnv)).toMatchObject({
+      play: { configured: true, hasPackageName: false },
+      apple: { configured: true, hasAppId: true, hasBundleId: false },
     });
   });
 });
