@@ -7,12 +7,7 @@
 
 ## Active Task
 
-### `[04.4]` Unified CLI, `deploy`, and `status` Integration for `play` and `apple` Stores
-
-- [ ] Extend `src/cli.ts` (`--stores` supporting `play`/`apple` combinations + `--track`, `--distribution`, `--version-name`, `--build-number`)
-- [ ] Wire `deployPlayStore` and `deployAppleStore` into `src/deploy/run.ts` (including `--dry-run`, `--publish`, `--deploy-percentage` -> `userFraction`)
-- [ ] Wire `fetchPlayStatus` and `fetchAppleStatus` into `src/status/run.ts`
-- [ ] Update & add hermetic tests in `tests/cli.test.ts`, `tests/deploy.test.ts`, and `tests/status.test.ts`
+- (None — all planned roadmap tasks completed; release/tag `[99.1]` requires explicit human request)
 
 ---
 
@@ -35,12 +30,14 @@
 | `[04.1]` | Mobile Store Schemas (`play`, `apple`), Env Validation, Standard Init Detection & Mobile Preflight | `e557571` | 2026-12-02 |
 | `[04.2]` | Google Play Android Publisher API v3 Adapter (`src/adapters/play-v3.ts`) | `2fa6995` | 2026-12-02 |
 | `[04.3]` | Apple App Store Connect API Adapter (`src/adapters/asc-v1.ts`) | `913caab` | 2026-12-02 |
+| `[04.4]` | Unified CLI, `deploy`, and `status` Integration for `play` and `apple` Stores | `b6792d5` | 2026-12-02 |
+| `[04.5]` | Update `ADR-003`, `architecture.md`, `NOTES.md`, `SKILL.md`, `.env.example`, and `README`s | `597c234` | 2026-12-02 |
 
 ---
 
 ## Backlog (Upcoming, in priority order)
 
-- `[04.5]` Update `ADR-003`, `architecture.md`, `NOTES.md`, `SKILL.md`, `.env.example`, and `README`s for Play Store & Apple Store
+- (Empty — all planned roadmap tasks promoted)
 
 ---
 
