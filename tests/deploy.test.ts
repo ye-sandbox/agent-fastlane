@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -595,5 +596,206 @@ describe("runDeploy", () => {
     expect(ambiguousEnvelope.ok).toBe(false);
     expect(ambiguousEnvelope.errorCode).toBe("AMBIGUOUS_ARTIFACT");
     expect(ambiguousEnvelope.actionRequired).toBe("agent");
+  });
+
+  it("runs --dry-run --publish and live --publish across play and apple stores with scrubbed secrets", async () => {
+    const dir = makeTempDir();
+    mkdirSync(join(dir, "build"), { recursive: true });
+    writeFileSync(
+      join(dir, "build", "app-release.aab"),
+      buildStoredZipBuffer([
+        { name: "BundleConfig.pb", content: "bundle" },
+        { name: "base/manifest/AndroidManifest.xml", content: "manifest" },
+      ]),
+    );
+    writeFileSync(
+      join(dir, "build", "MyApp.ipa"),
+      buildStoredZipBuffer([
+        { name: "Payload/MyApp.app/Info.plist", content: "<plist/>" },
+        { name: "Payload/MyApp.app/MyApp", content: "bin" },
+      ]),
+    );
+    writeFileSync(
+      join(dir, DEFAULT_CONFIG_FILENAME),
+      JSON.stringify({
+        schemaVersion: 1,
+        name: "mobile-app",
+        framework: "mobile",
+        packageManager: "pnpm",
+        privacyPolicyUrl: "https://privacy.ye-sandbox.dev/mobile",
+        stores: {
+          play: {
+            artifactPath: "build/*.aab",
+            packageName: "com.example.mobile",
+            track: "internal",
+          },
+          apple: {
+            artifactPath: "build/*.ipa",
+            bundleId: "com.example.mobile",
+            appId: "6730009999",
+            distribution: "testflight",
+          },
+        },
+      }),
+      "utf8",
+    );
+
+    const { privateKey: rsaPrivateKey } = generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: "spki", format: "pem" },
+      privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    });
+    const saJson = JSON.stringify({
+      type: "service_account",
+      private_key: rsaPrivateKey,
+      client_email: "play@afl-test.iam.gserviceaccount.com",
+    });
+
+    const { privateKey: ecPrivateKey } = generateKeyPairSync("ec", {
+      namedCurve: "prime256v1",
+      publicKeyEncoding: { type: "spki", format: "pem" },
+      privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    });
+
+    const mobileEnv = {
+      PLAY_SERVICE_ACCOUNT_JSON: saJson,
+      ASC_KEY_ID: "KEY1234567",
+      ASC_ISSUER_ID: "issuer-uuid",
+      ASC_PRIVATE_KEY: ecPrivateKey,
+    };
+
+    const mockAgent = getMockAgent();
+    mockAgent
+      .get("https://privacy.ye-sandbox.dev")
+      .intercept({ path: "/mobile", method: "HEAD" })
+      .reply(200, "");
+
+    const dryEnvelope = await runDeploy({
+      cwd: dir,
+      store: "play,apple",
+      dryRun: true,
+      publish: true,
+      env: mobileEnv,
+      track: "production",
+      deployPercentage: 25,
+      versionName: "1.5.0",
+      buildNumber: "150",
+      releaseNotes: "Mobile release notes",
+    });
+
+    expect(dryEnvelope.ok).toBe(true);
+    expect(dryEnvelope.status).toBe("DRY_RUN_OK");
+    expect(dryEnvelope.store).toBe("play,apple");
+    const dryStores = dryEnvelope.details.stores as Record<string, Record<string, unknown>>;
+    expect(dryStores.play?.publish).toMatchObject({
+      track: "production",
+      releaseStatus: "inProgress",
+      userFraction: 0.25,
+    });
+    expect(dryStores.apple?.publish).toMatchObject({
+      distribution: "testflight",
+      versionName: "1.5.0",
+    });
+
+    const dryJson = formatEnvelopeJson(dryEnvelope);
+    expect(dryJson).not.toContain(rsaPrivateKey.slice(30, 60));
+    expect(dryJson).not.toContain(ecPrivateKey.slice(30, 60));
+
+    // Live deploy via MockAgent
+    mockAgent
+      .get("https://privacy.ye-sandbox.dev")
+      .intercept({ path: "/mobile", method: "HEAD" })
+      .reply(200, "");
+    mockAgent
+      .get("https://oauth2.googleapis.com")
+      .intercept({ path: "/token", method: "POST" })
+      .reply(200, { access_token: "ya29.mobile-play-token", expires_in: 3600 });
+
+    const playPool = mockAgent.get("https://androidpublisher.googleapis.com");
+    playPool
+      .intercept({
+        path: "/androidpublisher/v3/applications/com.example.mobile/edits",
+        method: "POST",
+      })
+      .reply(200, { id: "edit-mob-1" });
+    playPool
+      .intercept({
+        path: "/upload/androidpublisher/v3/applications/com.example.mobile/edits/edit-mob-1/bundles?uploadType=media",
+        method: "POST",
+      })
+      .reply(200, { versionCode: 150 });
+    playPool
+      .intercept({
+        path: "/androidpublisher/v3/applications/com.example.mobile/edits/edit-mob-1/tracks/production",
+        method: "PUT",
+      })
+      .reply(200, { track: "production" });
+    playPool
+      .intercept({
+        path: "/androidpublisher/v3/applications/com.example.mobile/edits/edit-mob-1:commit",
+        method: "POST",
+      })
+      .reply(200, { id: "edit-mob-1" });
+
+    const ascPool = mockAgent.get("https://api.appstoreconnect.apple.com");
+    ascPool.intercept({ path: "/v1/buildUploads", method: "POST" }).reply(201, {
+      data: { id: "bu-mob-1", attributes: { state: { state: "AWAITING_UPLOAD" } } },
+    });
+    ascPool.intercept({ path: "/v1/buildUploadFiles", method: "POST" }).reply(201, {
+      data: {
+        id: "buf-mob-1",
+        attributes: {
+          uploadOperations: [
+            {
+              method: "PUT",
+              url: "https://storage.apple.example/mob-part-1",
+              offset: 0,
+              length: 512,
+            },
+          ],
+        },
+      },
+    });
+    mockAgent
+      .get("https://storage.apple.example")
+      .intercept({ path: "/mob-part-1", method: "PUT" })
+      .reply(200, "");
+    ascPool
+      .intercept({ path: "/v1/buildUploadFiles/buf-mob-1", method: "PATCH" })
+      .reply(200, { data: { id: "buf-mob-1", attributes: { uploaded: true } } });
+    ascPool.intercept({ path: "/v1/buildUploads/bu-mob-1", method: "GET" }).reply(200, {
+      data: {
+        id: "bu-mob-1",
+        attributes: { state: { state: "COMPLETE" } },
+        relationships: { build: { data: { type: "builds", id: "build-mob-1" } } },
+      },
+    });
+    ascPool
+      .intercept({ path: "/v1/builds/build-mob-1/betaBuildLocalizations", method: "GET" })
+      .reply(200, { data: [] });
+    ascPool
+      .intercept({ path: "/v1/betaBuildLocalizations", method: "POST" })
+      .reply(201, { data: { id: "bbl-mob-1" } });
+
+    const liveEnvelope = await runDeploy({
+      cwd: dir,
+      store: "play,apple",
+      dryRun: false,
+      publish: true,
+      env: mobileEnv,
+      track: "production",
+      deployPercentage: 25,
+      versionName: "1.5.0",
+      buildNumber: "150",
+      releaseNotes: "Mobile release notes",
+      sleep: async () => {},
+    });
+
+    expect(liveEnvelope.ok).toBe(true);
+    expect(liveEnvelope.stage).toBe("publish");
+    const liveStores = liveEnvelope.details.stores as Record<string, Record<string, unknown>>;
+    expect(liveStores.play?.status).toBe("IN_PROGRESS");
+    expect(liveStores.apple?.status).toBe("TESTFLIGHT_DISTRIBUTED");
+    expect(formatEnvelopeJson(liveEnvelope)).not.toContain("ya29.mobile-play-token");
   });
 });

@@ -55,13 +55,54 @@ describe("parseCliArgs", () => {
         dryRun: true,
         publish: true,
         force: false,
-        store: "all",
+        store: "chrome,firefox",
         configPath: "./custom.json",
         releaseNotes: "Bug fixes",
         approvalNotes: "Build via pnpm build",
         channel: "unlisted",
         deployPercentage: 25,
+        track: undefined,
+        distribution: undefined,
+        versionName: undefined,
+        buildNumber: undefined,
       },
+    });
+
+    expect(
+      parseCliArgs([
+        "deploy",
+        "--stores",
+        "play,apple",
+        "--track",
+        "production",
+        "--distribution",
+        "testflight",
+        "--version-name",
+        "2.0.0",
+        "--build-number",
+        "42",
+        "--deploy-percentage",
+        "20",
+        "--dry-run",
+        "--publish",
+        "--json",
+      ]),
+    ).toMatchObject({
+      kind: "command",
+      options: {
+        command: "deploy",
+        store: "play,apple",
+        track: "production",
+        distribution: "testflight",
+        versionName: "2.0.0",
+        buildNumber: "42",
+        deployPercentage: 20,
+      },
+    });
+
+    expect(parseCliArgs(["deploy", "--stores", "apple,play,chrome,firefox"])).toMatchObject({
+      kind: "command",
+      options: { command: "deploy", store: "all" },
     });
 
     expect(parseCliArgs(["init", "--force", "--dry-run", "--json"])).toMatchObject({
@@ -109,6 +150,12 @@ describe("parseCliArgs", () => {
       kind: "error",
       json: true,
       errorCode: "INVALID_DEPLOY_PERCENTAGE",
+    });
+
+    expect(parseCliArgs(["deploy", "--distribution", "enterprise", "--json"])).toMatchObject({
+      kind: "error",
+      json: true,
+      errorCode: "INVALID_ARGUMENTS",
     });
   });
 });

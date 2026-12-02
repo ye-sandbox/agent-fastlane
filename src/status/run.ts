@@ -2,20 +2,33 @@ import { resolve } from "node:path";
 import {
   AmoAdapterError,
   type AmoFetchStatusResult,
+  AscAdapterError,
+  type AscFetchStatusResult,
   CwsAdapterError,
   type CwsFetchStatusResult,
   createAmoV5Client,
+  createAscV1Client,
   createCwsV2Client,
+  createPlayV3Client,
+  PlayAdapterError,
+  type PlayFetchStatusResult,
 } from "../adapters/index.js";
 import { buildChromeBrowserFallback } from "../config/browser-fallback.js";
 import {
   loadValidatedEnv,
+  resolveAppleCredentials,
   resolveChromeCredentials,
   resolveFirefoxCredentials,
+  resolvePlayCredentials,
   type ValidatedEnv,
 } from "../config/env.js";
 import { loadConfig } from "../config/load.js";
-import type { ChromeStoreConfig, FirefoxStoreConfig } from "../config/schema.js";
+import type {
+  AppleStoreConfig,
+  ChromeStoreConfig,
+  FirefoxStoreConfig,
+  PlayStoreConfig,
+} from "../config/schema.js";
 import {
   type ActionRequired,
   type CliEnvelope,
@@ -40,6 +53,9 @@ export interface RunStatusOptions {
   readonly cwsApiBaseUrl?: string;
   readonly cwsOauthTokenUrl?: string;
   readonly amoApiBaseUrl?: string;
+  readonly playApiBaseUrl?: string;
+  readonly playOauthTokenUrl?: string;
+  readonly ascApiBaseUrl?: string;
 }
 
 export interface StoreStatusSuccess {
@@ -47,7 +63,11 @@ export interface StoreStatusSuccess {
   readonly store: TargetStore;
   readonly stage: "status";
   readonly status: string;
-  readonly result: CwsFetchStatusResult | AmoFetchStatusResult;
+  readonly result:
+    | CwsFetchStatusResult
+    | AmoFetchStatusResult
+    | PlayFetchStatusResult
+    | AscFetchStatusResult;
 }
 
 export interface StoreStatusFailure {
@@ -241,6 +261,163 @@ async function fetchFirefoxStatus(params: {
   }
 }
 
+async function fetchPlayStatus(params: {
+  readonly storeConfig: PlayStoreConfig;
+  readonly env: ValidatedEnv;
+  readonly options: RunStatusOptions;
+}): Promise<StoreStatusOutcome> {
+  const resolved = resolvePlayCredentials(params.env, params.storeConfig);
+  if (!resolved.ok) {
+    return {
+      ok: false,
+      store: "play",
+      stage: "config",
+      status: "FAILED",
+      actionRequired: resolved.actionRequired,
+      errorCode: resolved.errorCode,
+      nextStep: resolved.nextStep,
+      details: {
+        missingKeys: resolved.missingKeys,
+      },
+    };
+  }
+
+  try {
+    const client = createPlayV3Client({
+      credentials: resolved,
+      defaultLocale: params.storeConfig.defaultLocale,
+      ...(params.options.playApiBaseUrl !== undefined
+        ? { apiBaseUrl: params.options.playApiBaseUrl }
+        : {}),
+      ...(params.options.playOauthTokenUrl !== undefined
+        ? { oauthTokenUrl: params.options.playOauthTokenUrl }
+        : {}),
+      ...(params.options.fetchImpl !== undefined ? { fetchImpl: params.options.fetchImpl } : {}),
+      ...(params.options.sleep !== undefined ? { sleep: params.options.sleep } : {}),
+      ...(params.options.httpTimeoutMs !== undefined
+        ? { timeoutMs: params.options.httpTimeoutMs }
+        : {}),
+      ...(params.options.nowMs !== undefined ? { nowMs: params.options.nowMs } : {}),
+    });
+
+    const result = await client.fetchStatus({ track: params.storeConfig.track });
+    return {
+      ok: true,
+      store: "play",
+      stage: "status",
+      status: result.status,
+      result,
+    };
+  } catch (error) {
+    if (error instanceof PlayAdapterError) {
+      return {
+        ok: false,
+        store: "play",
+        stage: error.stage,
+        status: "FAILED",
+        actionRequired: error.actionRequired,
+        errorCode: error.code,
+        nextStep: error.nextStep,
+        statusCode: error.statusCode,
+        details: {
+          message: error.message,
+          ...error.details,
+        },
+      };
+    }
+
+    const message =
+      error instanceof Error ? scrubString(error.message) : "Google Play status check failed.";
+    return {
+      ok: false,
+      store: "play",
+      stage: "status",
+      status: "FAILED",
+      actionRequired: "agent",
+      errorCode: "PLAY_STATUS_ERROR",
+      nextStep: "Inspect Google Play credentials and retry `agent-fastlane status`.",
+      details: { message },
+    };
+  }
+}
+
+async function fetchAppleStatus(params: {
+  readonly storeConfig: AppleStoreConfig;
+  readonly env: ValidatedEnv;
+  readonly options: RunStatusOptions;
+}): Promise<StoreStatusOutcome> {
+  const resolved = resolveAppleCredentials(params.env, params.storeConfig);
+  if (!resolved.ok) {
+    return {
+      ok: false,
+      store: "apple",
+      stage: "config",
+      status: "FAILED",
+      actionRequired: resolved.actionRequired,
+      errorCode: resolved.errorCode,
+      nextStep: resolved.nextStep,
+      details: {
+        missingKeys: resolved.missingKeys,
+      },
+    };
+  }
+
+  try {
+    const client = createAscV1Client({
+      credentials: resolved,
+      defaultLocale: params.storeConfig.defaultLocale,
+      ...(params.options.ascApiBaseUrl !== undefined
+        ? { apiBaseUrl: params.options.ascApiBaseUrl }
+        : {}),
+      ...(params.options.fetchImpl !== undefined ? { fetchImpl: params.options.fetchImpl } : {}),
+      ...(params.options.sleep !== undefined ? { sleep: params.options.sleep } : {}),
+      ...(params.options.httpTimeoutMs !== undefined
+        ? { timeoutMs: params.options.httpTimeoutMs }
+        : {}),
+      ...(params.options.nowMs !== undefined ? { nowMs: params.options.nowMs } : {}),
+    });
+
+    const result = await client.fetchStatus({ platform: params.storeConfig.platform });
+    return {
+      ok: true,
+      store: "apple",
+      stage: "status",
+      status: result.status,
+      result,
+    };
+  } catch (error) {
+    if (error instanceof AscAdapterError) {
+      return {
+        ok: false,
+        store: "apple",
+        stage: error.stage,
+        status: "FAILED",
+        actionRequired: error.actionRequired,
+        errorCode: error.code,
+        nextStep: error.nextStep,
+        statusCode: error.statusCode,
+        details: {
+          message: error.message,
+          ...error.details,
+        },
+      };
+    }
+
+    const message =
+      error instanceof Error ? scrubString(error.message) : "Apple App Store status check failed.";
+    return {
+      ok: false,
+      store: "apple",
+      stage: "status",
+      status: "FAILED",
+      actionRequired: "agent",
+      errorCode: "ASC_STATUS_ERROR",
+      nextStep: "Inspect Apple App Store Connect credentials and retry `agent-fastlane status`.",
+      details: { message },
+    };
+  }
+}
+
 function summarizeStatusSuccess(outcomes: readonly StoreStatusSuccess[]): {
   readonly status: string;
   readonly nextStep: string | null;
@@ -317,7 +494,8 @@ export async function runStatus(options: RunStatusOptions): Promise<CliEnvelope>
       stage: "config",
       actionRequired: "human",
       errorCode: "ENV_VALIDATION_ERROR",
-      nextStep: "Fix invalid CWS_* or AMO_* values in .env or environment variables.",
+      nextStep:
+        "Fix invalid CWS_*, AMO_*, PLAY_*, or ASC_* values in .env or environment variables.",
       details: {
         configPath,
         message,
@@ -354,6 +532,18 @@ export async function runStatus(options: RunStatusOptions): Promise<CliEnvelope>
     } else if (targetStore === "firefox" && config.stores.firefox !== undefined) {
       outcome = await fetchFirefoxStatus({
         storeConfig: config.stores.firefox,
+        env: validatedEnv,
+        options,
+      });
+    } else if (targetStore === "play" && config.stores.play !== undefined) {
+      outcome = await fetchPlayStatus({
+        storeConfig: config.stores.play,
+        env: validatedEnv,
+        options,
+      });
+    } else if (targetStore === "apple" && config.stores.apple !== undefined) {
+      outcome = await fetchAppleStatus({
+        storeConfig: config.stores.apple,
         env: validatedEnv,
         options,
       });

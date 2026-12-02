@@ -2,7 +2,12 @@
 import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { type FirefoxChannel, FirefoxChannelSchema } from "./config/schema.js";
+import {
+  type AppleDistribution,
+  AppleDistributionSchema,
+  type FirefoxChannel,
+  FirefoxChannelSchema,
+} from "./config/schema.js";
 import { runDeploy } from "./deploy/run.js";
 import {
   type CliCommand,
@@ -12,6 +17,8 @@ import {
   formatEnvelopeJson,
   type LifecycleStage,
   type StoreScope,
+  type TargetStore,
+  TargetStoreSchema,
 } from "./envelope.js";
 import { runInit } from "./init/run.js";
 import { runPreflight } from "./preflight/run.js";
@@ -35,6 +42,10 @@ export interface ParsedCommandOptions {
   readonly approvalNotes: string | undefined;
   readonly channel: FirefoxChannel | undefined;
   readonly deployPercentage: number | undefined;
+  readonly track: string | undefined;
+  readonly distribution: AppleDistribution | undefined;
+  readonly versionName: string | undefined;
+  readonly buildNumber: string | undefined;
 }
 
 export type CliParseResult =
@@ -60,29 +71,33 @@ const COMMAND_DEFAULT_STAGE: Record<CliCommand, LifecycleStage> = {
 export function renderHelpText(version: string): string {
   return [
     `agent-fastlane (afl) v${version}`,
-    "AI-first CLI for automated web extension validation, packaging, and store submissions.",
+    "AI-first CLI for automated validation, packaging, and store submissions (Chrome, Firefox, Google Play, Apple App Store).",
     "",
     "Usage:",
     "  agent-fastlane <command> [options]",
     "  afl <command> [options]",
     "",
     "Commands:",
-    "  init       Detect WXT/Vite/MV3 setup and generate agent-fastlane.config.json",
-    "  preflight  Run quality gates, manifest audit, source-code.zip check, and privacy URL probe",
-    "  deploy     Upload or publish extension packages to Chrome Web Store and/or Firefox AMO",
+    "  init       Detect project layout and generate agent-fastlane.config.json",
+    "  preflight  Run quality gates, manifest/mobile artifact audit, source archive check, and privacy URL probe",
+    "  deploy     Upload or publish packages to Chrome Web Store, Firefox AMO, Google Play, and/or Apple App Store",
     "  status     Check review and publication status across configured stores",
     "",
     "Options:",
     "  --json                        Emit deterministic single-line JSON envelope on stdout",
-    "  --stores <list>               Target stores: chrome, firefox, or chrome,firefox (default: all)",
+    "  --stores <list>               Target stores: chrome, firefox, play, apple, comma lists, or all (default: all)",
     "  --config <path>               Path to agent-fastlane.config.json",
     "  --dry-run                     Validate and preview without writing or publishing side effects",
     "  --publish                     Explicitly submit uploaded packages for store publication",
     "  --force                       Overwrite existing agent-fastlane.config.json during init",
     "  --channel <listed|unlisted>   Override Firefox AMO distribution channel",
-    "  --deploy-percentage <1-100>   Staged rollout percentage for Chrome Web Store publish",
+    "  --track <name>                Override Google Play track (internal, alpha, beta, production, or custom)",
+    "  --distribution <mode>         Apple distribution target: testflight or appstore",
+    "  --version-name <version>      App version string (e.g. 1.2.3 for Apple CFBundleShortVersionString / Play release name)",
+    "  --build-number <build>        Apple CFBundleVersion build number for App Store Connect uploads",
+    "  --deploy-percentage <1-100>   Staged rollout percentage for Chrome Web Store or Google Play",
     "  --release-notes <text>        Release notes payload for store submission",
-    "  --approval-notes <text>       Reviewer approval notes (e.g. Firefox AMO review instructions)",
+    "  --approval-notes <text>       Reviewer approval notes (e.g. Firefox AMO / Apple App Review instructions)",
     "  -h, --help                    Show this help text",
     "  -v, --version                 Show CLI version",
   ].join("\n");
@@ -101,17 +116,21 @@ function parseStoreScope(raw: string | undefined): StoreScope | null {
     return null;
   }
 
-  const unique = new Set(parts);
-  for (const part of unique) {
-    if (part !== "chrome" && part !== "firefox") {
+  const validSet = new Set<string>(TargetStoreSchema.options);
+  const unique = new Set<TargetStore>();
+  for (const part of parts) {
+    if (!validSet.has(part)) {
       return null;
     }
+    unique.add(part as TargetStore);
   }
 
-  if (unique.size === 2) {
+  if (unique.size === TargetStoreSchema.options.length) {
     return "all";
   }
-  return unique.has("chrome") ? "chrome" : "firefox";
+
+  const ordered = TargetStoreSchema.options.filter((store) => unique.has(store));
+  return ordered.join(",");
 }
 
 export function parseCliArgs(argv: readonly string[]): CliParseResult {
@@ -133,6 +152,10 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
         config: { type: "string" },
         stores: { type: "string" },
         channel: { type: "string" },
+        track: { type: "string" },
+        distribution: { type: "string" },
+        "version-name": { type: "string" },
+        "build-number": { type: "string" },
         "deploy-percentage": { type: "string" },
         "release-notes": { type: "string" },
         "approval-notes": { type: "string" },
@@ -190,8 +213,8 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
       json,
       command: commandResult.data,
       errorCode: "INVALID_STORE_SCOPE",
-      message: `Invalid --stores value "${rawStores ?? ""}". Expected chrome, firefox, chrome,firefox, or all.`,
-      nextStep: "Set --stores to chrome, firefox, chrome,firefox, or all.",
+      message: `Invalid --stores value "${rawStores ?? ""}". Expected chrome, firefox, play, apple, comma-separated combinations, or all.`,
+      nextStep: "Set --stores to chrome, firefox, play, apple, a comma-separated list, or all.",
     };
   }
 
@@ -211,6 +234,45 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
     }
     channel = channelResult.data;
   }
+
+  const rawDistribution =
+    typeof parsed.values.distribution === "string" ? parsed.values.distribution : undefined;
+  let distribution: AppleDistribution | undefined;
+  if (rawDistribution !== undefined) {
+    const distResult = AppleDistributionSchema.safeParse(rawDistribution.trim().toLowerCase());
+    if (!distResult.success) {
+      return {
+        kind: "error",
+        json,
+        command: commandResult.data,
+        errorCode: "INVALID_ARGUMENTS",
+        message: `Invalid --distribution value "${rawDistribution}". Expected "testflight" or "appstore".`,
+        nextStep: "Set --distribution to either testflight or appstore.",
+      };
+    }
+    distribution = distResult.data;
+  }
+
+  const rawTrack = typeof parsed.values.track === "string" ? parsed.values.track.trim() : undefined;
+  if (rawTrack !== undefined && rawTrack.length === 0) {
+    return {
+      kind: "error",
+      json,
+      command: commandResult.data,
+      errorCode: "INVALID_ARGUMENTS",
+      message: "--track cannot be empty.",
+      nextStep: "Set --track to internal, alpha, beta, production, or a custom track name.",
+    };
+  }
+
+  const rawVersionName =
+    typeof parsed.values["version-name"] === "string"
+      ? parsed.values["version-name"].trim()
+      : undefined;
+  const rawBuildNumber =
+    typeof parsed.values["build-number"] === "string"
+      ? parsed.values["build-number"].trim()
+      : undefined;
 
   const rawDeployPercentage =
     typeof parsed.values["deploy-percentage"] === "string"
@@ -252,6 +314,10 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
           : undefined,
       channel,
       deployPercentage,
+      track: rawTrack,
+      distribution,
+      versionName: rawVersionName && rawVersionName.length > 0 ? rawVersionName : undefined,
+      buildNumber: rawBuildNumber && rawBuildNumber.length > 0 ? rawBuildNumber : undefined,
     },
   };
 }
@@ -383,6 +449,10 @@ export async function runCli(
       ...(options.releaseNotes !== undefined ? { releaseNotes: options.releaseNotes } : {}),
       ...(options.approvalNotes !== undefined ? { approvalNotes: options.approvalNotes } : {}),
       ...(options.channel !== undefined ? { channel: options.channel } : {}),
+      ...(options.track !== undefined ? { track: options.track } : {}),
+      ...(options.distribution !== undefined ? { distribution: options.distribution } : {}),
+      ...(options.versionName !== undefined ? { versionName: options.versionName } : {}),
+      ...(options.buildNumber !== undefined ? { buildNumber: options.buildNumber } : {}),
       ...(options.deployPercentage !== undefined
         ? { deployPercentage: options.deployPercentage }
         : {}),

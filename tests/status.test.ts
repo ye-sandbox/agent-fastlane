@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -294,5 +295,119 @@ describe("runStatus", () => {
     expect(parsed.ok).toBe(true);
     expect(parsed.status).toBe("PENDING_REVIEW");
     expect(buf.getStdout()).not.toContain("dotenv-amo-secret");
+  });
+
+  it("queries Google Play and Apple App Store Connect status into a unified --json envelope", async () => {
+    const dir = makeTempDir();
+    writeFileSync(
+      join(dir, DEFAULT_CONFIG_FILENAME),
+      JSON.stringify({
+        schemaVersion: 1,
+        name: "mobile-status-test",
+        framework: "mobile",
+        packageManager: "pnpm",
+        stores: {
+          play: {
+            artifactPath: "build/*.aab",
+            packageName: "com.example.mobile",
+            track: "production",
+          },
+          apple: {
+            artifactPath: "build/*.ipa",
+            bundleId: "com.example.mobile",
+            appId: "6730009999",
+          },
+        },
+      }),
+      "utf8",
+    );
+
+    const { privateKey: rsaPrivateKey } = generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: "spki", format: "pem" },
+      privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    });
+    const saJson = JSON.stringify({
+      type: "service_account",
+      private_key: rsaPrivateKey,
+      client_email: "play@afl-test.iam.gserviceaccount.com",
+    });
+
+    const { privateKey: ecPrivateKey } = generateKeyPairSync("ec", {
+      namedCurve: "prime256v1",
+      publicKeyEncoding: { type: "spki", format: "pem" },
+      privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    });
+
+    const mockAgent = getMockAgent();
+    mockAgent
+      .get("https://oauth2.googleapis.com")
+      .intercept({ path: "/token", method: "POST" })
+      .reply(200, { access_token: "ya29.play-status", expires_in: 3600 });
+
+    const playPool = mockAgent.get("https://androidpublisher.googleapis.com");
+    playPool
+      .intercept({
+        path: "/androidpublisher/v3/applications/com.example.mobile/edits",
+        method: "POST",
+      })
+      .reply(200, { id: "edit-s1" });
+    playPool
+      .intercept({
+        path: "/androidpublisher/v3/applications/com.example.mobile/edits/edit-s1/tracks",
+        method: "GET",
+      })
+      .reply(200, {
+        tracks: [
+          {
+            track: "production",
+            releases: [{ name: "1.5.0", versionCodes: ["150"], status: "completed" }],
+          },
+        ],
+      });
+    playPool
+      .intercept({
+        path: "/androidpublisher/v3/applications/com.example.mobile/edits/edit-s1",
+        method: "DELETE",
+      })
+      .reply(204, "");
+
+    const ascPool = mockAgent.get("https://api.appstoreconnect.apple.com");
+    ascPool
+      .intercept({
+        path: "/v1/apps/6730009999/appStoreVersions?filter[platform]=IOS&limit=1",
+        method: "GET",
+      })
+      .reply(200, {
+        data: [
+          { id: "asv-1", attributes: { versionString: "1.5.0", appStoreState: "READY_FOR_SALE" } },
+        ],
+      });
+    ascPool
+      .intercept({ path: "/v1/builds?filter[app]=6730009999&limit=1", method: "GET" })
+      .reply(200, {
+        data: [{ id: "b-1", attributes: { version: "150", processingState: "VALID" } }],
+      });
+    ascPool
+      .intercept({ path: "/v1/reviewSubmissions?filter[app]=6730009999&limit=1", method: "GET" })
+      .reply(200, { data: [] });
+
+    const envelope = await runStatus({
+      cwd: dir,
+      store: "play,apple",
+      env: {
+        PLAY_SERVICE_ACCOUNT_JSON: saJson,
+        ASC_KEY_ID: "KEY1234567",
+        ASC_ISSUER_ID: "issuer-uuid",
+        ASC_PRIVATE_KEY: ecPrivateKey,
+      },
+      sleep: async () => {},
+    });
+
+    const validated = CliEnvelopeSchema.parse(envelope);
+    expect(validated.ok).toBe(true);
+    expect(validated.store).toBe("play,apple");
+    expect(validated.status).toBe("PUBLISHED");
+    expect(formatEnvelopeJson(validated)).not.toContain("ya29.play-status");
   });
 });

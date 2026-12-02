@@ -3,21 +3,38 @@ import {
   AmoAdapterError,
   type AmoUploadResult,
   type AmoVersionResult,
+  AscAdapterError,
+  type AscPublishResult,
+  type AscUploadResult,
   CwsAdapterError,
   type CwsPublishResult,
   type CwsUploadResult,
   createAmoV5Client,
+  createAscV1Client,
   createCwsV2Client,
+  createPlayV3Client,
+  PlayAdapterError,
+  type PlayPublishResult,
+  type PlayUploadResult,
 } from "../adapters/index.js";
 import { buildChromeBrowserFallback, resolveArtifactPath } from "../config/browser-fallback.js";
 import {
   loadValidatedEnv,
+  resolveAppleCredentials,
   resolveChromeCredentials,
   resolveFirefoxCredentials,
+  resolvePlayCredentials,
   type ValidatedEnv,
 } from "../config/env.js";
 import { loadConfig } from "../config/load.js";
-import type { ChromeStoreConfig, FirefoxChannel, FirefoxStoreConfig } from "../config/schema.js";
+import type {
+  AppleDistribution,
+  AppleStoreConfig,
+  ChromeStoreConfig,
+  FirefoxChannel,
+  FirefoxStoreConfig,
+  PlayStoreConfig,
+} from "../config/schema.js";
 import {
   type ActionRequired,
   type CliEnvelope,
@@ -43,6 +60,10 @@ export interface RunDeployOptions {
   readonly approvalNotes?: string;
   readonly channel?: FirefoxChannel;
   readonly deployPercentage?: number;
+  readonly track?: string;
+  readonly distribution?: AppleDistribution;
+  readonly versionName?: string;
+  readonly buildNumber?: string;
   readonly commandRunner?: CommandRunner;
   readonly gateTimeoutMs?: number;
   readonly fetchImpl?: FetchLike;
@@ -52,6 +73,9 @@ export interface RunDeployOptions {
   readonly cwsApiBaseUrl?: string;
   readonly cwsOauthTokenUrl?: string;
   readonly amoApiBaseUrl?: string;
+  readonly playApiBaseUrl?: string;
+  readonly playOauthTokenUrl?: string;
+  readonly ascApiBaseUrl?: string;
   readonly pollIntervalMs?: number;
   readonly maxPollAttempts?: number;
 }
@@ -61,8 +85,8 @@ export interface StoreDeploySuccess {
   readonly store: TargetStore;
   readonly stage: "upload" | "publish";
   readonly status: string;
-  readonly upload: CwsUploadResult | AmoUploadResult;
-  readonly publish?: CwsPublishResult | AmoVersionResult;
+  readonly upload: CwsUploadResult | AmoUploadResult | PlayUploadResult | AscUploadResult;
+  readonly publish?: CwsPublishResult | AmoVersionResult | PlayPublishResult | AscPublishResult;
 }
 
 export interface StoreDeployFailure {
@@ -397,6 +421,297 @@ async function deployFirefoxStore(params: {
   }
 }
 
+async function deployPlayStore(params: {
+  readonly cwd: string;
+  readonly storeConfig: PlayStoreConfig;
+  readonly env: ValidatedEnv;
+  readonly options: RunDeployOptions;
+}): Promise<StoreDeployOutcome> {
+  const resolved = resolvePlayCredentials(params.env, params.storeConfig);
+  if (!resolved.ok) {
+    return {
+      ok: false,
+      store: "play",
+      stage: "config",
+      status: "FAILED",
+      actionRequired: resolved.actionRequired,
+      errorCode: resolved.errorCode,
+      nextStep: resolved.nextStep,
+      details: {
+        missingKeys: resolved.missingKeys,
+      },
+    };
+  }
+
+  try {
+    const client = createPlayV3Client({
+      credentials: resolved,
+      defaultLocale: params.storeConfig.defaultLocale,
+      ...(params.options.playApiBaseUrl !== undefined
+        ? { apiBaseUrl: params.options.playApiBaseUrl }
+        : {}),
+      ...(params.options.playOauthTokenUrl !== undefined
+        ? { oauthTokenUrl: params.options.playOauthTokenUrl }
+        : {}),
+      ...(params.options.fetchImpl !== undefined ? { fetchImpl: params.options.fetchImpl } : {}),
+      ...(params.options.sleep !== undefined ? { sleep: params.options.sleep } : {}),
+      ...(params.options.httpTimeoutMs !== undefined
+        ? { timeoutMs: params.options.httpTimeoutMs }
+        : {}),
+      ...(params.options.nowMs !== undefined ? { nowMs: params.options.nowMs } : {}),
+    });
+
+    const resolvedArtifact = resolveArtifactPath(
+      params.cwd,
+      params.storeConfig.artifactPath,
+      "play",
+    );
+    if (!resolvedArtifact.ok) {
+      return {
+        ok: false,
+        store: "play",
+        stage: "upload",
+        status: "FAILED",
+        actionRequired: "agent",
+        errorCode: resolvedArtifact.errorCode,
+        nextStep: resolvedArtifact.nextStep,
+        details: {
+          artifactPath: params.storeConfig.artifactPath,
+          matches: resolvedArtifact.matches,
+          message: resolvedArtifact.message,
+        },
+      };
+    }
+
+    const track = params.options.track ?? params.storeConfig.track;
+    const uploadResult = await client.uploadPackage({
+      artifactPath: resolvedArtifact.path,
+      artifactType: params.storeConfig.artifactType,
+      track,
+      commitDraft: !params.options.publish,
+      dryRun: params.options.dryRun,
+    });
+
+    if (!params.options.publish) {
+      return {
+        ok: true,
+        store: "play",
+        stage: "upload",
+        status: uploadResult.status,
+        upload: uploadResult,
+      };
+    }
+
+    const userFraction =
+      params.options.deployPercentage !== undefined
+        ? params.options.deployPercentage / 100
+        : undefined;
+
+    const publishResult = await client.publishTrack({
+      editId: uploadResult.editId ?? "dry-run-edit-id",
+      versionCode: uploadResult.versionCode ?? 0,
+      track,
+      releaseStatus: params.storeConfig.releaseStatus,
+      defaultLocale: params.storeConfig.defaultLocale,
+      ...(userFraction !== undefined ? { userFraction } : {}),
+      ...(params.options.versionName !== undefined
+        ? { releaseName: params.options.versionName }
+        : {}),
+      ...(params.options.releaseNotes !== undefined
+        ? { releaseNotes: params.options.releaseNotes }
+        : {}),
+      dryRun: params.options.dryRun,
+    });
+
+    return {
+      ok: true,
+      store: "play",
+      stage: "publish",
+      status: publishResult.status,
+      upload: uploadResult,
+      publish: publishResult,
+    };
+  } catch (error) {
+    if (error instanceof PlayAdapterError) {
+      return {
+        ok: false,
+        store: "play",
+        stage: error.stage,
+        status: "FAILED",
+        actionRequired: error.actionRequired,
+        errorCode: error.code,
+        nextStep: error.nextStep,
+        statusCode: error.statusCode,
+        details: {
+          message: error.message,
+          ...error.details,
+        },
+      };
+    }
+
+    const message =
+      error instanceof Error ? scrubString(error.message) : "Google Play deployment failed.";
+    return {
+      ok: false,
+      store: "play",
+      stage: "upload",
+      status: "FAILED",
+      actionRequired: "agent",
+      errorCode: "PLAY_DEPLOY_ERROR",
+      nextStep: "Inspect Google Play configuration and retry.",
+      details: { message },
+    };
+  }
+}
+
+async function deployAppleStore(params: {
+  readonly cwd: string;
+  readonly storeConfig: AppleStoreConfig;
+  readonly env: ValidatedEnv;
+  readonly options: RunDeployOptions;
+}): Promise<StoreDeployOutcome> {
+  const resolved = resolveAppleCredentials(params.env, params.storeConfig);
+  if (!resolved.ok) {
+    return {
+      ok: false,
+      store: "apple",
+      stage: "config",
+      status: "FAILED",
+      actionRequired: resolved.actionRequired,
+      errorCode: resolved.errorCode,
+      nextStep: resolved.nextStep,
+      details: {
+        missingKeys: resolved.missingKeys,
+      },
+    };
+  }
+
+  try {
+    const client = createAscV1Client({
+      credentials: resolved,
+      defaultLocale: params.storeConfig.defaultLocale,
+      ...(params.options.ascApiBaseUrl !== undefined
+        ? { apiBaseUrl: params.options.ascApiBaseUrl }
+        : {}),
+      ...(params.options.fetchImpl !== undefined ? { fetchImpl: params.options.fetchImpl } : {}),
+      ...(params.options.sleep !== undefined ? { sleep: params.options.sleep } : {}),
+      ...(params.options.httpTimeoutMs !== undefined
+        ? { timeoutMs: params.options.httpTimeoutMs }
+        : {}),
+      ...(params.options.nowMs !== undefined ? { nowMs: params.options.nowMs } : {}),
+    });
+
+    const resolvedArtifact = resolveArtifactPath(
+      params.cwd,
+      params.storeConfig.artifactPath,
+      "apple",
+    );
+    if (!resolvedArtifact.ok) {
+      return {
+        ok: false,
+        store: "apple",
+        stage: "upload",
+        status: "FAILED",
+        actionRequired: "agent",
+        errorCode: resolvedArtifact.errorCode,
+        nextStep: resolvedArtifact.nextStep,
+        details: {
+          artifactPath: params.storeConfig.artifactPath,
+          matches: resolvedArtifact.matches,
+          message: resolvedArtifact.message,
+        },
+      };
+    }
+
+    const uploadResult = await client.uploadBuild({
+      artifactPath: resolvedArtifact.path,
+      platform: params.storeConfig.platform,
+      ...(params.options.versionName !== undefined
+        ? { versionName: params.options.versionName }
+        : {}),
+      ...(params.options.buildNumber !== undefined
+        ? { buildNumber: params.options.buildNumber }
+        : {}),
+      dryRun: params.options.dryRun,
+      ...(params.options.pollIntervalMs !== undefined
+        ? { pollIntervalMs: params.options.pollIntervalMs }
+        : {}),
+      ...(params.options.maxPollAttempts !== undefined
+        ? { maxPollAttempts: params.options.maxPollAttempts }
+        : {}),
+    });
+
+    if (!params.options.publish) {
+      return {
+        ok: true,
+        store: "apple",
+        stage: "upload",
+        status: uploadResult.status,
+        upload: uploadResult,
+      };
+    }
+
+    const distribution = params.options.distribution ?? params.storeConfig.distribution;
+    const publishResult = await client.submitRelease({
+      distribution,
+      platform: params.storeConfig.platform,
+      versionName: params.options.versionName ?? uploadResult.versionName,
+      buildNumber: params.options.buildNumber ?? uploadResult.buildNumber,
+      locale: params.storeConfig.defaultLocale,
+      ...(uploadResult.buildId !== null ? { buildId: uploadResult.buildId } : {}),
+      ...(params.options.releaseNotes !== undefined
+        ? { releaseNotes: params.options.releaseNotes }
+        : {}),
+      ...(params.options.approvalNotes !== undefined
+        ? { approvalNotes: params.options.approvalNotes }
+        : {}),
+      ...(params.storeConfig.betaGroupIds !== undefined
+        ? { betaGroupIds: params.storeConfig.betaGroupIds }
+        : {}),
+      dryRun: params.options.dryRun,
+    });
+
+    return {
+      ok: true,
+      store: "apple",
+      stage: "publish",
+      status: publishResult.status,
+      upload: uploadResult,
+      publish: publishResult,
+    };
+  } catch (error) {
+    if (error instanceof AscAdapterError) {
+      return {
+        ok: false,
+        store: "apple",
+        stage: error.stage,
+        status: "FAILED",
+        actionRequired: error.actionRequired,
+        errorCode: error.code,
+        nextStep: error.nextStep,
+        statusCode: error.statusCode,
+        details: {
+          message: error.message,
+          ...error.details,
+        },
+      };
+    }
+
+    const message =
+      error instanceof Error ? scrubString(error.message) : "Apple App Store deployment failed.";
+    return {
+      ok: false,
+      store: "apple",
+      stage: "upload",
+      status: "FAILED",
+      actionRequired: "agent",
+      errorCode: "ASC_DEPLOY_ERROR",
+      nextStep: "Inspect Apple App Store Connect configuration and retry.",
+      details: { message },
+    };
+  }
+}
+
 function summarizeSuccessStatus(
   outcomes: readonly StoreDeploySuccess[],
   dryRun: boolean,
@@ -492,7 +807,8 @@ export async function runDeploy(options: RunDeployOptions): Promise<CliEnvelope>
       stage: "config",
       actionRequired: "human",
       errorCode: "ENV_VALIDATION_ERROR",
-      nextStep: "Fix invalid CWS_* or AMO_* values in .env or environment variables.",
+      nextStep:
+        "Fix invalid CWS_*, AMO_*, PLAY_*, or ASC_* values in .env or environment variables.",
       details: {
         dryRun: options.dryRun,
         publish: options.publish,
@@ -569,6 +885,20 @@ export async function runDeploy(options: RunDeployOptions): Promise<CliEnvelope>
       outcome = await deployFirefoxStore({
         cwd: options.cwd,
         storeConfig: config.stores.firefox,
+        env: validatedEnv,
+        options,
+      });
+    } else if (targetStore === "play" && config.stores.play !== undefined) {
+      outcome = await deployPlayStore({
+        cwd: options.cwd,
+        storeConfig: config.stores.play,
+        env: validatedEnv,
+        options,
+      });
+    } else if (targetStore === "apple" && config.stores.apple !== undefined) {
+      outcome = await deployAppleStore({
+        cwd: options.cwd,
+        storeConfig: config.stores.apple,
         env: validatedEnv,
         options,
       });
