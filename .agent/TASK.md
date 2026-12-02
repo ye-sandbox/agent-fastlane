@@ -7,13 +7,14 @@
 
 ## Active Task
 
-### `[04.2]` Google Play Android Publisher API v3 Adapter (`src/adapters/play-v3.ts`)
+### `[04.3]` Apple App Store Connect API Adapter (`src/adapters/asc-v1.ts`)
 
-- [ ] Implement `src/adapters/play-v3.ts` reusing Service Account RS256 JWT (`androidpublisher` scope) & `fetchWithRetry`
-- [ ] Support `edits` lifecycle (`createEdit`, `uploadBundle` `.aab`, `uploadApk` `.apk`, `updateTrack`, `commitEdit`, `deleteEdit`)
-- [ ] Support `fetchStatus` (`tracks`), staged rollout (`userFraction`), `releaseNotes`, and `--dry-run` `requestPreview`
-- [ ] Export `play-v3` symbols via `src/adapters/index.ts` and `src/index.ts`
-- [ ] Add hermetic Vitest tests in `tests/play-v3.test.ts` using `undici` `MockAgent` + `disableNetConnect()`
+- [ ] Implement ES256 JWT signing (`node:crypto`) with `.p8` key (`ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_PRIVATE_KEY`)
+- [ ] Implement `resolveAppId` (lookup by `ASC_APP_ID` or `GET /v1/apps?filter[bundleId]=...`)
+- [ ] Implement `.ipa` upload via `POST /v1/buildUploads` -> `POST /v1/buildUploadFiles` -> chunked `uploadOperations` -> `PATCH /v1/buildUploadFiles/{id}` + polling
+- [ ] Support `testflight` (`betaBuildLocalizations` / `betaGroups`) and `appstore` (`appStoreVersions` + `reviewSubmissions`) with `--dry-run` `requestPreview`
+- [ ] Implement `fetchStatus` (`builds`, `appStoreVersions`, `reviewSubmissions`) and export via `src/adapters/index.ts` & `src/index.ts`
+- [ ] Add hermetic Vitest tests in `tests/asc-v1.test.ts` using `undici` `MockAgent` + `disableNetConnect()`
 
 ---
 
@@ -34,12 +35,12 @@
 | `[03.2]` | Browser Fallback Context for `MISSING_FIRST_LISTING` (`details.browserFallback` & `agent-browser` actionability) | `3d458b9` | 2026-12-01 |
 | `[03.3]` | `agent-browser` First-Listing Playbook (`SKILL.md` & Docs) | `ee7b228` | 2026-12-01 |
 | `[04.1]` | Mobile Store Schemas (`play`, `apple`), Env Validation, Standard Init Detection & Mobile Preflight | `e557571` | 2026-12-02 |
+| `[04.2]` | Google Play Android Publisher API v3 Adapter (`src/adapters/play-v3.ts`) | `2fa6995` | 2026-12-02 |
 
 ---
 
 ## Backlog (Upcoming, in priority order)
 
-- `[04.3]` Apple App Store Connect API Adapter (`src/adapters/asc-v1.ts`) with ES256 JWT, `buildUploads` `.ipa` upload, TestFlight & `reviewSubmissions`
 - `[04.4]` Unified CLI, `deploy`, and `status` Integration for `play` and `apple` Stores
 - `[04.5]` Update `ADR-003`, `architecture.md`, `NOTES.md`, `SKILL.md`, `.env.example`, and `README`s for Play Store & Apple Store
 
