@@ -177,13 +177,21 @@ Chrome Web Store API v2 cannot create an extension's very first listing—an ini
 
 ### Fallback Procedure
 
-1. **Open an isolated `--headed` `agent-browser` session:**
+1. **Open real Google Chrome (without automation flags) and attach `agent-browser` via CDP:**
+   *(Do NOT use default `agent-browser --headed open` for Google login: it launches Chrome for Testing with `--enable-automation` / `navigator.webdriver = true`, which Google blocks with "This browser or app may not be secure".)*
    ```bash
+   mkdir -p "$HOME/.agent-browser/chrome-auth"
+   google-chrome \
+     --remote-debugging-port=9222 \
+     --user-data-dir="$HOME/.agent-browser/chrome-auth" \
+     --no-first-run \
+     --no-default-browser-check \
+     "https://chrome.google.com/webstore/devconsole" >/dev/null 2>&1 &
+   sleep 2
    SESSION="$(agent-browser session id --scope worktree --prefix cws-init)"
-   agent-browser --session "$SESSION" --headed open "https://chrome.google.com/webstore/devconsole"
-   agent-browser --session "$SESSION" snapshot -i -c
+   agent-browser --session "$SESSION" --cdp 9222 snapshot -i -c
    ```
-   *(Always use `--session "$SESSION"` for isolation and `--headed` so the human operator can interact with Google auth.)*
+   *(Always use `--session "$SESSION"` for isolation and `--user-data-dir="$HOME/.agent-browser/chrome-auth"` so Google auth persists across runs without touching default Chrome profiles.)*
 
 2. **Human Auth / 2FA / CAPTCHA Pause Gate:**
    - If the snapshot shows a Google sign-in screen, 2FA prompt, or CAPTCHA/anti-bot challenge, **STOP and pause**.
