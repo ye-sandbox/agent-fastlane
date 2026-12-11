@@ -5,7 +5,7 @@
 ## Layered Design
 
 1. **CLI Layer (`src/cli.ts`, `src/envelope.ts`)**
-   - Parses commands (`init`, `preflight`, `deploy`, `status`) and global/store flags (`--json`, `--stores`, `--config`, `--dry-run`, `--publish`, `--channel`, `--track`, `--distribution`, `--version-name`, `--build-number`, `--deploy-percentage`, `--release-notes`, `--approval-notes`, `--help`, `--version`) using Node's `node:util` `parseArgs`.
+   - Parses commands (`init`, `preflight`, `deploy`, `status`, `skill`, `browser`) and global/store flags (`--json`, `--stores`, `--config`, `--dry-run`, `--publish`, `--channel`, `--track`, `--distribution`, `--version-name`, `--build-number`, `--deploy-percentage`, `--release-notes`, `--approval-notes`, `--url`, `--cdp-port`, `--vnc-port`, `--target`, `--help`, `--version`) using Node's `node:util` `parseArgs`.
    - Validates configuration and `process.env` schemas with `zod`.
    - Guarantees a single structured JSON object on stdout when `--json` is enabled, with all credentials scrubbed (`CWS_*`, `AMO_*`, `PLAY_*`, `ASC_*`, Bearer/JWT, PEM keys).
 

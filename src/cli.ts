@@ -2,6 +2,7 @@
 import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { runBrowser } from "./browser/run.js";
 import {
   type AppleDistribution,
   AppleDistributionSchema,
@@ -22,6 +23,7 @@ import {
 } from "./envelope.js";
 import { runInit } from "./init/run.js";
 import { runPreflight } from "./preflight/run.js";
+import { runSkill } from "./skill/run.js";
 import { runStatus } from "./status/run.js";
 import { readPackageVersion } from "./version.js";
 
@@ -46,6 +48,11 @@ export interface ParsedCommandOptions {
   readonly distribution: AppleDistribution | undefined;
   readonly versionName: string | undefined;
   readonly buildNumber: string | undefined;
+  readonly subcommand: string | undefined;
+  readonly url: string | undefined;
+  readonly cdpPort: number | undefined;
+  readonly vncPort: number | undefined;
+  readonly targetDir: string | undefined;
 }
 
 export type CliParseResult =
@@ -66,6 +73,8 @@ const COMMAND_DEFAULT_STAGE: Record<CliCommand, LifecycleStage> = {
   preflight: "preflight",
   deploy: "upload",
   status: "status",
+  skill: "skill",
+  browser: "browser",
 };
 
 export function renderHelpText(version: string): string {
@@ -82,6 +91,8 @@ export function renderHelpText(version: string): string {
     "  preflight  Run quality gates, manifest/mobile artifact audit, source archive check, and privacy URL probe",
     "  deploy     Upload or publish packages to Chrome Web Store, Firefox AMO, Google Play, and/or Apple App Store",
     "  status     Check review and publication status across configured stores",
+    "  skill      Inspect or symlink the bundled agent-fastlane SKILL.md (path | show | install)",
+    "  browser    Manage real Chrome + headless VNC/CDP session for store login (start | stop | status)",
     "",
     "Options:",
     "  --json                        Emit deterministic single-line JSON envelope on stdout",
@@ -98,6 +109,10 @@ export function renderHelpText(version: string): string {
     "  --deploy-percentage <1-100>   Staged rollout percentage for Chrome Web Store or Google Play",
     "  --release-notes <text>        Release notes payload for store submission",
     "  --approval-notes <text>       Reviewer approval notes (e.g. Firefox AMO / Apple App Review instructions)",
+    "  --url <url>                   Target URL for `browser start` (default: https://play.google.com/console)",
+    "  --cdp-port <port>             Remote debugging port for `browser start` (default: 9222)",
+    "  --vnc-port <port>             VNC port for headless `browser start` (default: 5900)",
+    "  --target <dir>                Target skills directory for `skill install`",
     "  -h, --help                    Show this help text",
     "  -v, --version                 Show CLI version",
   ].join("\n");
@@ -159,6 +174,10 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
         "deploy-percentage": { type: "string" },
         "release-notes": { type: "string" },
         "approval-notes": { type: "string" },
+        url: { type: "string" },
+        "cdp-port": { type: "string" },
+        "vnc-port": { type: "string" },
+        target: { type: "string" },
       },
     });
   } catch (error) {
@@ -189,21 +208,24 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
       json,
       command: "init",
       errorCode: "UNKNOWN_COMMAND",
-      message: `Unknown command "${rawCommand ?? ""}". Expected one of: init, preflight, deploy, status.`,
-      nextStep: "Invoke one of: init, preflight, deploy, status (or pass --help).",
+      message: `Unknown command "${rawCommand ?? ""}". Expected one of: init, preflight, deploy, status, skill, browser.`,
+      nextStep: "Invoke one of: init, preflight, deploy, status, skill, browser (or pass --help).",
     };
   }
 
-  if (parsed.positionals.length > 1) {
+  const supportsSubcommand = commandResult.data === "skill" || commandResult.data === "browser";
+  const maxPositionals = supportsSubcommand ? 2 : 1;
+  if (parsed.positionals.length > maxPositionals) {
     return {
       kind: "error",
       json,
       command: commandResult.data,
       errorCode: "UNEXPECTED_POSITIONAL_ARGUMENTS",
-      message: `Unexpected extra arguments: ${parsed.positionals.slice(1).join(" ")}.`,
+      message: `Unexpected extra arguments: ${parsed.positionals.slice(maxPositionals).join(" ")}.`,
       nextStep: "Pass options as flags (e.g. --stores chrome,firefox --dry-run --json).",
     };
   }
+  const subcommand = supportsSubcommand ? parsed.positionals[1] : undefined;
 
   const rawStores = typeof parsed.values.stores === "string" ? parsed.values.stores : undefined;
   const store = parseStoreScope(rawStores);
@@ -294,6 +316,45 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
     deployPercentage = parsedPercentage;
   }
 
+  const parseOptionalPort = (raw: string | undefined): number | undefined | null => {
+    if (raw === undefined) {
+      return undefined;
+    }
+    const num = Number(raw.trim());
+    if (!Number.isInteger(num) || num < 1 || num > 65535) {
+      return null;
+    }
+    return num;
+  };
+
+  const cdpPort = parseOptionalPort(
+    typeof parsed.values["cdp-port"] === "string" ? parsed.values["cdp-port"] : undefined,
+  );
+  if (cdpPort === null) {
+    return {
+      kind: "error",
+      json,
+      command: commandResult.data,
+      errorCode: "INVALID_ARGUMENTS",
+      message: `Invalid --cdp-port value "${String(parsed.values["cdp-port"])}". Expected an integer between 1 and 65535.`,
+      nextStep: "Set --cdp-port to a valid TCP port (e.g. 9222).",
+    };
+  }
+
+  const vncPort = parseOptionalPort(
+    typeof parsed.values["vnc-port"] === "string" ? parsed.values["vnc-port"] : undefined,
+  );
+  if (vncPort === null) {
+    return {
+      kind: "error",
+      json,
+      command: commandResult.data,
+      errorCode: "INVALID_ARGUMENTS",
+      message: `Invalid --vnc-port value "${String(parsed.values["vnc-port"])}". Expected an integer between 1 and 65535.`,
+      nextStep: "Set --vnc-port to a valid TCP port (e.g. 5900).",
+    };
+  }
+
   return {
     kind: "command",
     options: {
@@ -318,6 +379,11 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
       distribution,
       versionName: rawVersionName && rawVersionName.length > 0 ? rawVersionName : undefined,
       buildNumber: rawBuildNumber && rawBuildNumber.length > 0 ? rawBuildNumber : undefined,
+      subcommand,
+      url: typeof parsed.values.url === "string" ? parsed.values.url.trim() : undefined,
+      cdpPort,
+      vncPort,
+      targetDir: typeof parsed.values.target === "string" ? parsed.values.target.trim() : undefined,
     },
   };
 }
@@ -387,7 +453,7 @@ export async function runCli(
         `${JSON.stringify({
           ok: true,
           version,
-          commands: ["init", "preflight", "deploy", "status"],
+          commands: ["init", "preflight", "deploy", "status", "skill", "browser"],
         })}\n`,
       );
     } else {
@@ -456,6 +522,26 @@ export async function runCli(
       ...(options.deployPercentage !== undefined
         ? { deployPercentage: options.deployPercentage }
         : {}),
+    });
+    emitEnvelope(envelope, options.json, io);
+    return envelope.ok ? 0 : 1;
+  }
+
+  if (options.command === "skill") {
+    const envelope = runSkill({
+      ...(options.subcommand !== undefined ? { action: options.subcommand } : {}),
+      ...(options.targetDir !== undefined ? { targetDir: options.targetDir } : {}),
+    });
+    emitEnvelope(envelope, options.json, io);
+    return envelope.ok ? 0 : 1;
+  }
+
+  if (options.command === "browser") {
+    const envelope = await runBrowser({
+      ...(options.subcommand !== undefined ? { action: options.subcommand } : {}),
+      ...(options.url !== undefined ? { url: options.url } : {}),
+      ...(options.cdpPort !== undefined ? { cdpPort: options.cdpPort } : {}),
+      ...(options.vncPort !== undefined ? { vncPort: options.vncPort } : {}),
     });
     emitEnvelope(envelope, options.json, io);
     return envelope.ok ? 0 : 1;

@@ -1,6 +1,13 @@
 import { z } from "zod";
 
-export const CliCommandSchema = z.enum(["init", "preflight", "deploy", "status"]);
+export const CliCommandSchema = z.enum([
+  "init",
+  "preflight",
+  "deploy",
+  "status",
+  "skill",
+  "browser",
+]);
 export type CliCommand = z.infer<typeof CliCommandSchema>;
 
 export const TargetStoreSchema = z.enum(["chrome", "firefox", "play", "apple"]);
@@ -33,7 +40,15 @@ export const StoreScopeSchema = z.string().trim().refine(isValidStoreScope, {
 });
 export type StoreScope = z.infer<typeof StoreScopeSchema>;
 
-export const LifecycleStageSchema = z.enum(["config", "preflight", "upload", "publish", "status"]);
+export const LifecycleStageSchema = z.enum([
+  "config",
+  "preflight",
+  "upload",
+  "publish",
+  "status",
+  "skill",
+  "browser",
+]);
 export type LifecycleStage = z.infer<typeof LifecycleStageSchema>;
 
 export const ActionRequiredSchema = z.enum(["none", "agent", "human"]);

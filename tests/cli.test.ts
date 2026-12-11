@@ -65,6 +65,11 @@ describe("parseCliArgs", () => {
         distribution: undefined,
         versionName: undefined,
         buildNumber: undefined,
+        subcommand: undefined,
+        url: undefined,
+        cdpPort: undefined,
+        vncPort: undefined,
+        targetDir: undefined,
       },
     });
 
@@ -118,6 +123,40 @@ describe("parseCliArgs", () => {
     expect(parseCliArgs(["preflight", "--stores", "firefox"])).toMatchObject({
       kind: "command",
       options: { command: "preflight", store: "firefox" },
+    });
+
+    expect(parseCliArgs(["skill", "install", "--target", "/tmp/skills", "--json"])).toMatchObject({
+      kind: "command",
+      options: {
+        command: "skill",
+        subcommand: "install",
+        targetDir: "/tmp/skills",
+        json: true,
+      },
+    });
+
+    expect(
+      parseCliArgs([
+        "browser",
+        "start",
+        "--url",
+        "https://play.google.com/console",
+        "--cdp-port",
+        "9222",
+        "--vnc-port",
+        "5900",
+        "--json",
+      ]),
+    ).toMatchObject({
+      kind: "command",
+      options: {
+        command: "browser",
+        subcommand: "start",
+        url: "https://play.google.com/console",
+        cdpPort: 9222,
+        vncPort: 5900,
+        json: true,
+      },
     });
   });
 

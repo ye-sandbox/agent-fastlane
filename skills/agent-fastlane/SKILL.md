@@ -183,33 +183,14 @@ Chrome Web Store API v2 cannot create an extension's very first listing—an ini
 
 ### Fallback Procedure
 
-1. **Ensure a VNC-accessible display (if `DISPLAY` is unset) and open real Google Chrome via CDP:**
+1. **Start real Chrome + remote VNC (if headless) via `afl browser` and attach `agent-browser` via CDP:**
    ```bash
-   if [ -z "${DISPLAY:-}" ]; then
-     export DISPLAY=:99
-     Xvfb :99 -screen 0 1440x900x24 >/dev/null 2>&1 &
-     sleep 1
-     openbox >/dev/null 2>&1 &
-     VNC_PASS="$(openssl rand -base64 18 | tr -dc 'A-Za-z0-9' | head -c 12)"
-     VNC_PASS_FILE="$(mktemp)"
-     chmod 600 "$VNC_PASS_FILE"
-     x11vnc -storepasswd "$VNC_PASS" "$VNC_PASS_FILE" >/dev/null 2>&1
-     x11vnc -display :99 -rfbauth "$VNC_PASS_FILE" -listen 0.0.0.0 -rfbport 5900 -forever -shared -bg >/dev/null 2>&1
-     echo "VNC ready -> Hosts: $(hostname -I) | Port: 5900 | Password: $VNC_PASS"
-   fi
-
-   mkdir -p "$HOME/.agent-browser/chrome-auth"
-   DISPLAY="${DISPLAY:-:99}" google-chrome \
-     --remote-debugging-port=9222 \
-     --user-data-dir="$HOME/.agent-browser/chrome-auth" \
-     --no-first-run \
-     --no-default-browser-check \
-     "https://chrome.google.com/webstore/devconsole" >/dev/null 2>&1 &
-   sleep 2
+   afl browser start --url "https://chrome.google.com/webstore/devconsole" --json
    SESSION="$(agent-browser session id --scope worktree --prefix cws-init)"
    agent-browser --session "$SESSION" --cdp 9222 snapshot -i -c
    ```
-   *(Always use `--session "$SESSION"` for isolation and `--user-data-dir="$HOME/.agent-browser/chrome-auth"` so Google auth persists across runs without touching default Chrome profiles. Never persist the one-time VNC password to git or `.env`.)*
+   - When headless (`DISPLAY` unset), `afl browser start` automatically starts `Xvfb :99`, `openbox`, `x11vnc` (`0.0.0.0:5900`), and real `google-chrome` with `--user-data-dir="$HOME/.agent-browser/chrome-auth"`, returning `details.vncHosts`, `details.vncPort`, and the one-time `details.vncPin` in `nextStep`.
+   - Always relay `vncHosts`, `vncPort`, and `vncPin` verbatim to the human operator so they can connect from another machine via VNC. Never persist the one-time `vncPin` to git or `.env`.
 
 2. **Human Auth / 2FA / CAPTCHA Pause Gate:**
    - If the snapshot shows a Google sign-in screen, 2FA prompt, or CAPTCHA/anti-bot challenge, **STOP and pause**.
@@ -236,13 +217,10 @@ Chrome Web Store API v2 cannot create an extension's very first listing—an ini
      agent-browser --session "$SESSION" get url
      ```
    - Extract the 32-character lowercase extension ID from the dashboard URL (for example, `.../detail/<32-char-id>` or `.../items/<32-char-id>`).
-   - Always close the isolated browser daemon and clean up any temporary VNC/Xvfb session:
+   - Always close the isolated browser daemon and tear down the temporary Chrome/VNC session:
      ```bash
      agent-browser --session "$SESSION" close
-     pkill -f "x11vnc -display :99" 2>/dev/null || true
-     pkill -f "Xvfb :99" 2>/dev/null || true
-     pkill -f "openbox" 2>/dev/null || true
-     rm -f "${VNC_PASS_FILE:-}"
+     afl browser stop --json
      ```
 
 5. **Persist `CWS_EXTENSION_ID`:**
