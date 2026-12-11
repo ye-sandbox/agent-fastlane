@@ -53,6 +53,15 @@ async function readMockBody(body: unknown): Promise<string> {
   if (body instanceof Uint8Array) {
     return Buffer.from(body).toString("utf8");
   }
+  if (body instanceof ArrayBuffer) {
+    return Buffer.from(body).toString("utf8");
+  }
+  if (body instanceof Blob) {
+    return body.text();
+  }
+  if (typeof FormData !== "undefined" && body instanceof FormData) {
+    return new Response(body).text();
+  }
   if (body !== null && typeof body === "object" && Symbol.asyncIterator in body) {
     const chunks: Buffer[] = [];
     for await (const chunk of body as AsyncIterable<unknown>) {
