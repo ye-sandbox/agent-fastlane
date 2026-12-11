@@ -76,9 +76,12 @@ describe("runBrowser", () => {
     expect(started.actionRequired).toBe("human");
     expect(started.details.cdpPort).toBe(9222);
     expect(started.details.vncPort).toBe(5900);
+    expect(started.details.novncPort).toBeNull();
+    expect(started.details.novncUrls).toEqual([]);
     expect(started.details.vncHosts).toEqual(["203.0.113.10", "198.51.100.20"]);
     expect(started.details.vncPin).toBe("AbC123XyZ987");
     expect(started.nextStep).toContain("AbC123XyZ987");
+    expect(started.nextStep).toContain("VNC client");
     expect(fake.spawned.map((entry) => entry.command)).toEqual([
       "Xvfb",
       "openbox",
@@ -96,6 +99,43 @@ describe("runBrowser", () => {
     expect(stopped.status).toBe("STOPPED");
     expect(fake.killed.length).toBe(4);
     expect(fake.removed.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("starts noVNC via websockify when /usr/share/novnc/vnc.html and websockify exist, then stops it", async () => {
+    const fake = createFakeDeps();
+    fake.files.set("/usr/share/novnc/vnc.html", "<html></html>");
+
+    const started = await runBrowser({
+      action: "start",
+      url: "https://play.google.com/console",
+      novncPort: 6080,
+      deps: fake.deps,
+    });
+
+    expect(started.ok).toBe(true);
+    expect(started.details.novncPort).toBe(6080);
+    expect(started.details.novncUrls).toEqual([
+      "http://203.0.113.10:6080/vnc.html",
+      "http://198.51.100.20:6080/vnc.html",
+    ]);
+    expect(started.nextStep).toContain("http://203.0.113.10:6080/vnc.html");
+    expect(started.nextStep).toContain("use http://, not https://");
+    expect(fake.spawned.map((entry) => entry.command)).toEqual([
+      "Xvfb",
+      "openbox",
+      "x11vnc",
+      "websockify",
+      "google-chrome",
+    ]);
+    expect(fake.spawned[3]?.args).toEqual([
+      "--web=/usr/share/novnc",
+      "0.0.0.0:6080",
+      "127.0.0.1:5900",
+    ]);
+
+    const stopped = await runBrowser({ action: "stop", deps: fake.deps });
+    expect(stopped.ok).toBe(true);
+    expect(fake.killed.length).toBe(5);
   });
 
   it("skips Xvfb/x11vnc when DISPLAY is already set", async () => {

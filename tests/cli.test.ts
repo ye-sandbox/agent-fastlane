@@ -69,6 +69,7 @@ describe("parseCliArgs", () => {
         url: undefined,
         cdpPort: undefined,
         vncPort: undefined,
+        novncPort: undefined,
         targetDir: undefined,
       },
     });
@@ -145,6 +146,8 @@ describe("parseCliArgs", () => {
         "9222",
         "--vnc-port",
         "5900",
+        "--novnc-port",
+        "6080",
         "--json",
       ]),
     ).toMatchObject({
@@ -155,6 +158,7 @@ describe("parseCliArgs", () => {
         url: "https://play.google.com/console",
         cdpPort: 9222,
         vncPort: 5900,
+        novncPort: 6080,
         json: true,
       },
     });

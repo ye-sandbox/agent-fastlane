@@ -8,12 +8,15 @@ import { type CliEnvelope, createEnvelope } from "../envelope.js";
 
 const DEFAULT_CDP_PORT = 9222;
 const DEFAULT_VNC_PORT = 5900;
+const DEFAULT_NOVNC_PORT = 6080;
 const DEFAULT_DISPLAY = ":99";
 const DEFAULT_URL = "https://play.google.com/console";
+const NOVNC_WEB_DIRS = ["/usr/share/novnc", "/usr/local/share/novnc"] as const;
 
 const BrowserPidsSchema = z.object({
   chrome: z.number().int().positive().optional(),
   x11vnc: z.number().int().positive().optional(),
+  websockify: z.number().int().positive().optional(),
   openbox: z.number().int().positive().optional(),
   xvfb: z.number().int().positive().optional(),
 });
@@ -22,7 +25,9 @@ const BrowserStateSchema = z.object({
   display: z.string().min(1),
   cdpPort: z.number().int().positive(),
   vncPort: z.number().int().positive().nullable(),
+  novncPort: z.number().int().positive().nullable().default(null),
   vncHosts: z.array(z.string()),
+  novncUrls: z.array(z.string()).default([]),
   vncPassFile: z.string().min(1).nullable(),
   chromeProfileDir: z.string().min(1),
   url: z.string().min(1),
@@ -62,6 +67,7 @@ export interface BrowserRunOptions {
   readonly url?: string;
   readonly cdpPort?: number;
   readonly vncPort?: number;
+  readonly novncPort?: number;
   readonly deps?: Partial<BrowserRuntimeDeps>;
 }
 
@@ -206,9 +212,24 @@ function resolveChromeBinary(deps: BrowserRuntimeDeps): string | null {
   return null;
 }
 
+function resolveNovncWebDir(deps: BrowserRuntimeDeps): string | null {
+  for (const dir of NOVNC_WEB_DIRS) {
+    if (deps.existsSync(join(dir, "vnc.html"))) {
+      return dir;
+    }
+  }
+  return null;
+}
+
 function stopStateProcesses(state: BrowserSessionState, deps: BrowserRuntimeDeps): number[] {
   const stoppedPids: number[] = [];
-  const pidList = [state.pids.chrome, state.pids.x11vnc, state.pids.openbox, state.pids.xvfb];
+  const pidList = [
+    state.pids.chrome,
+    state.pids.websockify,
+    state.pids.x11vnc,
+    state.pids.openbox,
+    state.pids.xvfb,
+  ];
   for (const pid of pidList) {
     if (pid !== undefined && deps.isProcessAlive(pid)) {
       deps.killPid(pid);
@@ -336,6 +357,7 @@ export async function runBrowser(options: BrowserRunOptions = {}): Promise<CliEn
 
   const cdpPort = options.cdpPort ?? DEFAULT_CDP_PORT;
   const vncPort = options.vncPort ?? DEFAULT_VNC_PORT;
+  const novncPort = options.novncPort ?? DEFAULT_NOVNC_PORT;
   const targetUrl = options.url ?? DEFAULT_URL;
   const chromeProfileDir = join(deps.homeDir, ".agent-browser", "chrome-auth");
   deps.mkdirSync(chromeProfileDir);
@@ -346,9 +368,12 @@ export async function runBrowser(options: BrowserRunOptions = {}): Promise<CliEn
   let vncPassFile: string | null = null;
   let vncPin: string | null = null;
   let vncHosts: string[] = [];
+  let novncUrls: string[] = [];
   let xvfbPid: number | undefined;
   let openboxPid: number | undefined;
   let x11vncPid: number | undefined;
+  let websockifyPid: number | undefined;
+  let activeNovncPort: number | null = null;
 
   if (isHeadless) {
     for (const requiredBin of ["Xvfb", "x11vnc"]) {
@@ -406,6 +431,18 @@ export async function runBrowser(options: BrowserRunOptions = {}): Promise<CliEn
       childEnv,
     );
     vncHosts = deps.getVncHosts();
+
+    const novncWebDir = resolveNovncWebDir(deps);
+    if (novncWebDir !== null && deps.commandExists("websockify")) {
+      websockifyPid = deps.spawnDetached(
+        "websockify",
+        [`--web=${novncWebDir}`, `0.0.0.0:${novncPort}`, `127.0.0.1:${vncPort}`],
+        childEnv,
+      );
+      activeNovncPort = novncPort;
+      const hostsForUrl = vncHosts.length > 0 ? vncHosts : ["127.0.0.1"];
+      novncUrls = hostsForUrl.map((host) => `http://${host}:${novncPort}/vnc.html`);
+    }
   }
 
   const chromeEnv: Record<string, string | undefined> = { ...deps.env, DISPLAY: display };
@@ -426,12 +463,15 @@ export async function runBrowser(options: BrowserRunOptions = {}): Promise<CliEn
     display,
     cdpPort,
     vncPort: isHeadless ? vncPort : null,
+    novncPort: activeNovncPort,
     vncHosts,
+    novncUrls,
     vncPassFile,
     chromeProfileDir,
     url: targetUrl,
     pids: {
       chrome: chromePid,
+      ...(websockifyPid !== undefined ? { websockify: websockifyPid } : {}),
       ...(x11vncPid !== undefined ? { x11vnc: x11vncPid } : {}),
       ...(openboxPid !== undefined ? { openbox: openboxPid } : {}),
       ...(xvfbPid !== undefined ? { xvfb: xvfbPid } : {}),
@@ -442,9 +482,12 @@ export async function runBrowser(options: BrowserRunOptions = {}): Promise<CliEn
   deps.mkdirSync(join(statePath, ".."));
   deps.writeFileSync(statePath, JSON.stringify(state, null, 2));
 
+  const hostsLabel = vncHosts.length > 0 ? vncHosts.join(" or ") : "this host";
   const vncInstructions =
     isHeadless && vncPin !== null
-      ? `Connect via VNC to ${vncHosts.length > 0 ? vncHosts.join(" or ") : "this host"}:${vncPort} with one-time PIN "${vncPin}" to complete login/2FA, then attach \`agent-browser --cdp ${cdpPort}\`.`
+      ? novncUrls.length > 0
+        ? `Open ${novncUrls.join(" or ")} in your browser (use http://, not https://) or connect a VNC client to ${hostsLabel}:${vncPort} with one-time PIN "${vncPin}" to complete login/2FA, then attach \`agent-browser --cdp ${cdpPort}\`.`
+        : `Connect via a VNC client (not a web browser) to ${hostsLabel}:${vncPort} with one-time PIN "${vncPin}" to complete login/2FA, then attach \`agent-browser --cdp ${cdpPort}\`.`
       : `Chrome opened on DISPLAY ${display}. Complete login/2FA in the browser window, then attach \`agent-browser --cdp ${cdpPort}\`.`;
 
   return createEnvelope({

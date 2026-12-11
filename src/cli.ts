@@ -52,6 +52,7 @@ export interface ParsedCommandOptions {
   readonly url: string | undefined;
   readonly cdpPort: number | undefined;
   readonly vncPort: number | undefined;
+  readonly novncPort: number | undefined;
   readonly targetDir: string | undefined;
 }
 
@@ -112,6 +113,7 @@ export function renderHelpText(version: string): string {
     "  --url <url>                   Target URL for `browser start` (default: https://play.google.com/console)",
     "  --cdp-port <port>             Remote debugging port for `browser start` (default: 9222)",
     "  --vnc-port <port>             VNC port for headless `browser start` (default: 5900)",
+    "  --novnc-port <port>           noVNC HTTP port for headless `browser start` (default: 6080)",
     "  --target <dir>                Target skills directory for `skill install`",
     "  -h, --help                    Show this help text",
     "  -v, --version                 Show CLI version",
@@ -177,6 +179,7 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
         url: { type: "string" },
         "cdp-port": { type: "string" },
         "vnc-port": { type: "string" },
+        "novnc-port": { type: "string" },
         target: { type: "string" },
       },
     });
@@ -355,6 +358,20 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
     };
   }
 
+  const novncPort = parseOptionalPort(
+    typeof parsed.values["novnc-port"] === "string" ? parsed.values["novnc-port"] : undefined,
+  );
+  if (novncPort === null) {
+    return {
+      kind: "error",
+      json,
+      command: commandResult.data,
+      errorCode: "INVALID_ARGUMENTS",
+      message: `Invalid --novnc-port value "${String(parsed.values["novnc-port"])}". Expected an integer between 1 and 65535.`,
+      nextStep: "Set --novnc-port to a valid TCP port (e.g. 6080).",
+    };
+  }
+
   return {
     kind: "command",
     options: {
@@ -383,6 +400,7 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
       url: typeof parsed.values.url === "string" ? parsed.values.url.trim() : undefined,
       cdpPort,
       vncPort,
+      novncPort,
       targetDir: typeof parsed.values.target === "string" ? parsed.values.target.trim() : undefined,
     },
   };
@@ -542,6 +560,7 @@ export async function runCli(
       ...(options.url !== undefined ? { url: options.url } : {}),
       ...(options.cdpPort !== undefined ? { cdpPort: options.cdpPort } : {}),
       ...(options.vncPort !== undefined ? { vncPort: options.vncPort } : {}),
+      ...(options.novncPort !== undefined ? { novncPort: options.novncPort } : {}),
     });
     emitEnvelope(envelope, options.json, io);
     return envelope.ok ? 0 : 1;
