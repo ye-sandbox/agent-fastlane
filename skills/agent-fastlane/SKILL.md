@@ -175,10 +175,14 @@ Chrome Web Store API v2 cannot create an extension's very first listing—an ini
 - `details.browserFallback.privacyPolicyUrl` — Configured privacy policy URL (if any)
 - `details.browserFallback.targetEnvKey` — `"CWS_EXTENSION_ID"`
 
+### Browser Rule for Google & Store Consoles (No T3 `preview_*`)
+
+- **NEVER use T3 Code `preview_*` tools** (`preview_open`, etc.) or default `agent-browser --headed open` (Chrome for Testing with `--enable-automation` / `navigator.webdriver = true`) for Google Sign-In, Chrome Web Store Developer Dashboard, or Google Play Console. Google blocks both with *"This browser or app may not be secure"*.
+- **ALWAYS launch real `/usr/bin/google-chrome`** without automation flags (visible via VNC on the desktop display for human login/2FA/CAPTCHA) using `--remote-debugging-port=9222` and `--user-data-dir="$HOME/.agent-browser/chrome-auth"`, and attach `agent-browser --session "$SESSION" --cdp 9222`.
+
 ### Fallback Procedure
 
 1. **Open real Google Chrome (without automation flags) and attach `agent-browser` via CDP:**
-   *(Do NOT use default `agent-browser --headed open` for Google login: it launches Chrome for Testing with `--enable-automation` / `navigator.webdriver = true`, which Google blocks with "This browser or app may not be secure".)*
    ```bash
    mkdir -p "$HOME/.agent-browser/chrome-auth"
    google-chrome \
