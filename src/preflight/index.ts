@@ -32,6 +32,13 @@ export {
 } from "./privacy.js";
 export { type RunPreflightOptions, runPreflight } from "./run.js";
 export {
+  auditSigningAndCredentials,
+  type SigningAuditDeps,
+  type SigningAuditFinding,
+  type SigningAuditResult,
+  type SigningCredentialCheck,
+} from "./signing.js";
+export {
   auditFirefoxSourceArchive,
   classifyZipEntryViolation,
   listZipEntries,

@@ -14,6 +14,7 @@ import { type CommandRunner, type QualityGatesSummary, runQualityGates } from ".
 import { auditManifests, type ManifestAuditSummary, resolveTargetStores } from "./manifest.js";
 import { auditMobileArtifacts, type MobileAuditSummary } from "./mobile.js";
 import { checkPrivacyPolicyUrl, type PrivacyUrlCheckResult } from "./privacy.js";
+import { auditSigningAndCredentials, type SigningAuditResult } from "./signing.js";
 import { auditFirefoxSourceArchive, type SourceArchiveAuditResult } from "./source-archive.js";
 
 export interface RunPreflightOptions {
@@ -54,9 +55,10 @@ function buildFailureEnvelope(params: {
 function collectWarnings(
   manifestAudit: ManifestAuditSummary,
   mobileAudit: MobileAuditSummary,
+  signingAudit: SigningAuditResult,
   privacyResult: PrivacyUrlCheckResult,
 ): string[] {
-  const warnings = [...manifestAudit.warnings, ...mobileAudit.warnings];
+  const warnings = [...manifestAudit.warnings, ...mobileAudit.warnings, ...signingAudit.warnings];
   if (privacyResult.warning !== null) {
     warnings.push(privacyResult.warning);
   }
@@ -166,6 +168,12 @@ export async function runPreflight(options: RunPreflightOptions): Promise<CliEnv
     scope: options.store,
   });
 
+  const signingAudit = auditSigningAndCredentials({
+    cwd: options.cwd,
+    env: validatedEnv,
+    targetStores,
+  });
+
   const sourceArchive: SourceArchiveAuditResult | null =
     targetStores.includes("firefox") && config.stores.firefox !== undefined
       ? auditFirefoxSourceArchive({
@@ -185,7 +193,7 @@ export async function runPreflight(options: RunPreflightOptions): Promise<CliEnv
     ...(options.sleep !== undefined ? { sleep: options.sleep } : {}),
   });
 
-  const warnings = collectWarnings(manifestAudit, mobileAudit, privacyPolicy);
+  const warnings = collectWarnings(manifestAudit, mobileAudit, signingAudit, privacyPolicy);
   const details: Record<string, unknown> = {
     dryRun: options.dryRun,
     configPath,
@@ -194,6 +202,7 @@ export async function runPreflight(options: RunPreflightOptions): Promise<CliEnv
     qualityGates,
     manifests: manifestAudit.stores,
     mobileArtifacts: mobileAudit.checked ? mobileAudit.stores : null,
+    signingHygiene: signingAudit,
     sourceArchive,
     privacyPolicy,
     warnings,
@@ -229,6 +238,19 @@ export async function runPreflight(options: RunPreflightOptions): Promise<CliEnv
       nextStep:
         mobileAudit.nextStep ??
         "Resolve mobile artifact errors reported in details.mobileArtifacts.",
+      details,
+    });
+  }
+
+  if (!signingAudit.ok && signingAudit.errorCode !== null) {
+    return buildFailureEnvelope({
+      store: options.store,
+      stage: "preflight",
+      actionRequired: signingAudit.actionRequired,
+      errorCode: signingAudit.errorCode,
+      nextStep:
+        signingAudit.nextStep ??
+        "Resolve credential or signing hygiene errors reported in details.signingHygiene.",
       details,
     });
   }

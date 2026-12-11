@@ -59,6 +59,7 @@ Every `--json` stdout line parses to:
 - **Google Play Store (Android Publisher API v3):**
   - `PLAY_PACKAGE_NAME` (optional if `stores.play.packageName` is set in `agent-fastlane.config.json`)
   - `PLAY_SERVICE_ACCOUNT_JSON` (file path or inline Google Cloud Service Account JSON with Play Console Release Manager access)
+  - `PLAY_UPLOAD_KEYSTORE_PATH` / `PLAY_UPLOAD_CERT_PATH` (optional file paths for `preflight` signing hygiene, `.gitignore` verification, and `.pem` SHA-256 disambiguation; never store keystores or passwords inside `agent-fastlane`)
 - **Apple App Store Connect API (TestFlight & App Store):**
   - `ASC_KEY_ID` (API Key ID)
   - `ASC_ISSUER_ID` (Issuer UUID)
@@ -179,7 +180,7 @@ Chrome Web Store API v2 cannot create an extension's very first listing—an ini
 
 - **NEVER use T3 Code `preview_*` tools** (`preview_open`, etc.) or default `agent-browser --headed open` (Chrome for Testing with `--enable-automation` / `navigator.webdriver = true`) for Google Sign-In, Chrome Web Store Developer Dashboard, or Google Play Console. Google blocks both with *"This browser or app may not be secure"*.
 - **ALWAYS launch real `/usr/bin/google-chrome`** without automation flags using `--remote-debugging-port=9222` and `--user-data-dir="$HOME/.agent-browser/chrome-auth"`, and attach `agent-browser --session "$SESSION" --cdp 9222`.
-- **Headless / Remote VNC Access:** When running headless (no active `DISPLAY`), start a temporary `Xvfb` + `openbox` + `x11vnc` session bound to `0.0.0.0:5900` with a random one-time password, and report the reachable host IP(s) (`hostname -I`), port `5900`, and the generated password in your message so the human can connect from another machine. Clean up `x11vnc`, `Xvfb`, `openbox`, and the temp password file after closing the session.
+- **Headless / Remote VNC Access:** When running headless (no active `DISPLAY`), start a temporary `Xvfb` + `openbox` + `x11vnc` session bound to `0.0.0.0:5900` (and `websockify` + noVNC on `0.0.0.0:6080` when available) with a random one-time password. Report the `http://<host>:6080/vnc.html` URLs (explicitly noting `http://`, not `https://`) or raw VNC host/port (`5900`, for VNC desktop clients only) and the generated password in your message so the human can connect from another machine. Clean up `websockify`, `x11vnc`, `Xvfb`, `openbox`, and the temp password file after closing the session.
 
 ### Fallback Procedure
 
@@ -189,8 +190,8 @@ Chrome Web Store API v2 cannot create an extension's very first listing—an ini
    SESSION="$(agent-browser session id --scope worktree --prefix cws-init)"
    agent-browser --session "$SESSION" --cdp 9222 snapshot -i -c
    ```
-   - When headless (`DISPLAY` unset), `afl browser start` automatically starts `Xvfb :99`, `openbox`, `x11vnc` (`0.0.0.0:5900`), and real `google-chrome` with `--user-data-dir="$HOME/.agent-browser/chrome-auth"`, returning `details.vncHosts`, `details.vncPort`, and the one-time `details.vncPin` in `nextStep`.
-   - Always relay `vncHosts`, `vncPort`, and `vncPin` verbatim to the human operator so they can connect from another machine via VNC. Never persist the one-time `vncPin` to git or `.env`.
+   - When headless (`DISPLAY` unset), `afl browser start` automatically starts `Xvfb :99`, `openbox`, `x11vnc` (`0.0.0.0:5900`), `websockify` + noVNC (`0.0.0.0:6080`, when `/usr/share/novnc` is installed), and real `google-chrome` with `--user-data-dir="$HOME/.agent-browser/chrome-auth"`, returning `details.novncUrls`, `details.novncPort`, `details.vncHosts`, `details.vncPort`, and the one-time `details.vncPin` in `nextStep`.
+   - Always relay `novncUrls` (using `http://`, never `https://`) when present — or `vncHosts` + `vncPort` for a native VNC client — along with `vncPin` verbatim to the human operator. Never instruct a human to open raw port `5900` in a web browser, and never persist the one-time `vncPin` to git or `.env`.
 
 2. **Human Auth / 2FA / CAPTCHA Pause Gate:**
    - If the snapshot shows a Google sign-in screen, 2FA prompt, or CAPTCHA/anti-bot challenge, **STOP and pause**.
@@ -209,6 +210,7 @@ Chrome Web Store API v2 cannot create an extension's very first listing—an ini
      agent-browser --session "$SESSION" wait 2000
      agent-browser --session "$SESSION" snapshot -i -c
      ```
+   - **Modal Upload Heuristic (Google Consoles):** Google Play Console and Chrome Web Store often render multiple `<input type="file">` elements across inactive tabs. If `upload @eN` or `upload 'input[type="file"]'` targets a hidden tab input and has no effect, scope to `[role="dialog"] input[type="file"]` (inspecting via `eval` if multiple dialog inputs exist, tagging the active one with a temporary attribute, and uploading to `[data-upload-target="1"]`).
    - Fill required Store Listing / Privacy fields using `details.browserFallback.manifestPath` and `details.browserFallback.privacyPolicyUrl`, and save the draft. Do NOT click **Submit for review** in the browser unless the human explicitly asks; saving the draft is sufficient to mint the extension ID and return control to `agent-fastlane`.
 
 4. **Extract `extensionId` and Close Session:**

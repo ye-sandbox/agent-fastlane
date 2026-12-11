@@ -38,6 +38,8 @@ export type AmoEnv = z.infer<typeof AmoEnvSchema>;
 export const PlayEnvSchema = z.object({
   PLAY_PACKAGE_NAME: OptionalEnvStringSchema,
   PLAY_SERVICE_ACCOUNT_JSON: OptionalEnvStringSchema,
+  PLAY_UPLOAD_KEYSTORE_PATH: OptionalEnvStringSchema,
+  PLAY_UPLOAD_CERT_PATH: OptionalEnvStringSchema,
 });
 
 export type PlayEnv = z.infer<typeof PlayEnvSchema>;
