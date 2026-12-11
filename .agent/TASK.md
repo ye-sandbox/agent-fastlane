@@ -32,6 +32,7 @@
 | `[04.3]` | Apple App Store Connect API Adapter (`src/adapters/asc-v1.ts`) | `913caab` | 2026-12-02 |
 | `[04.4]` | Unified CLI, `deploy`, and `status` Integration for `play` and `apple` Stores | `b6792d5` | 2026-12-02 |
 | `[04.5]` | Update `ADR-003`, `architecture.md`, `NOTES.md`, `SKILL.md`, `.env.example`, and `README`s | `597c234` | 2026-12-02 |
+| `[05.1]` | CLI Integration for `skill` and Headless VNC `browser` Commands | `e615e33` | 2026-12-11 |
 
 ---
 
