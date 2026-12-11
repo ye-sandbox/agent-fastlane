@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-11
+
+### Added
+
+- Signing and credential hygiene audit in `preflight` to validate keystore, `.p8`, and service-account configuration without exposing secrets.
+- Built-in noVNC `websockify` support (`--novnc-port`) in `browser start` for remote browser-based console authentication.
+- Modal upload heuristic in `SKILL.md` for handling store console upload dialogs.
+
 ## [0.1.0] - 2026-12-11
 
 ### Added
