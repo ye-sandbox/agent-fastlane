@@ -1345,9 +1345,6 @@ export function createAmoV5Client(clientOptions: AmoClientOptions): AmoV5Client 
         }
       } else {
         form.set("upload", uploadUuid);
-        if (normalizedReleaseNotes !== null) {
-          form.set("release_notes", JSON.stringify(normalizedReleaseNotes));
-        }
         if (approvalNotes !== null) {
           form.set("approval_notes", approvalNotes);
         }
@@ -1427,6 +1424,55 @@ export function createAmoV5Client(clientOptions: AmoClientOptions): AmoV5Client 
         });
       }
       versionPayload = parsedVersion.data;
+
+      // AMO v5 rejects stringified `release_notes` inside multipart/form-data;
+      // apply localized `release_notes` via a follow-up JSON PATCH on the created version.
+      if (
+        loadedSource !== null &&
+        normalizedReleaseNotes !== null &&
+        versionPayload.id !== undefined
+      ) {
+        const patchUrl = `${params.url.replace(/\/+$/, "")}/${encodeURIComponent(String(versionPayload.id))}/`;
+        let patchResponse: Response;
+        try {
+          patchResponse = await fetchWithRetry(patchUrl, {
+            method: "PATCH",
+            headers: {
+              Authorization: `JWT ${jwt.token}`,
+              Accept: "application/json",
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ release_notes: normalizedReleaseNotes }),
+            ...(clientOptions.timeoutMs !== undefined
+              ? { timeoutMs: clientOptions.timeoutMs }
+              : {}),
+            ...(clientOptions.fetchImpl !== undefined
+              ? { fetchImpl: clientOptions.fetchImpl }
+              : {}),
+            sleep,
+          });
+        } catch (error) {
+          throw wrapTransportError(error, "publish", knownSecrets);
+        }
+
+        const { parsed: patchParsed, textSnippet: patchSnippet } = await safeReadJsonOrText(
+          patchResponse,
+          knownSecrets,
+        );
+        if (!patchResponse.ok) {
+          throw mapAmoHttpError({
+            status: patchResponse.status,
+            stage: "publish",
+            parsedBody: patchParsed,
+            textSnippet: patchSnippet,
+            knownSecrets,
+          });
+        }
+        const parsedPatched = AmoVersionResponseSchema.safeParse(patchParsed);
+        if (parsedPatched.success) {
+          versionPayload = parsedPatched.data;
+        }
+      }
     }
 
     const fileStatus = extractVersionFileStatus(versionPayload);

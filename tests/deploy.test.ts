@@ -323,6 +323,19 @@ describe("runDeploy", () => {
         file: { id: 99, status: "unreviewed" },
         edit_url: "https://addons.mozilla.org/developers/addon/zircon/versions/42",
       });
+    amoPool
+      .intercept({
+        path: "/api/v5/addons/addon/zircon%40ye-sandbox.dev/versions/42/",
+        method: "PATCH",
+      })
+      .reply(200, {
+        id: 42,
+        version: "1.2.3",
+        channel: "listed",
+        release_notes: { "en-US": "Initial store release" },
+        file: { id: 99, status: "unreviewed" },
+        edit_url: "https://addons.mozilla.org/developers/addon/zircon/versions/42",
+      });
 
     const envelope = await runDeploy({
       cwd: dir,

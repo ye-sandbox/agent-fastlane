@@ -370,6 +370,8 @@ describe("AMO v5 version submission, source-code.zip & notes", () => {
     const amoPool = getMockAgent().get("https://addons.mozilla.org");
     let capturedContentType = "";
     let capturedBody = "";
+    let capturedPatchContentType = "";
+    let capturedPatchBody = "";
 
     amoPool
       .intercept({
@@ -382,6 +384,32 @@ describe("AMO v5 version submission, source-code.zip & notes", () => {
         capturedBody = await readMockBody(opts.body);
         return {
           statusCode: 201,
+          data: JSON.stringify({
+            id: 987654,
+            version: "1.4.0",
+            channel: "listed",
+            approval_notes: "Build with pnpm install && pnpm build:firefox (Node 24).",
+            file: {
+              id: 555,
+              status: "awaiting_review",
+            },
+            edit_url: "https://addons.mozilla.org/developers/addon/zircon/versions/987654",
+          }),
+          responseOptions: { headers: { "content-type": "application/json" } },
+        };
+      });
+
+    amoPool
+      .intercept({
+        path: "/api/v5/addons/addon/zircon%40ye-sandbox.dev/versions/987654/",
+        method: "PATCH",
+      })
+      .reply(async (opts) => {
+        const headers = opts.headers as Record<string, string>;
+        capturedPatchContentType = headers["content-type"] ?? headers["Content-Type"] ?? "";
+        capturedPatchBody = await readMockBody(opts.body);
+        return {
+          statusCode: 200,
           data: JSON.stringify({
             id: 987654,
             version: "1.4.0",
@@ -416,10 +444,14 @@ describe("AMO v5 version submission, source-code.zip & notes", () => {
     expect(capturedBody).toContain("upload-uuid-123");
     expect(capturedBody).toContain('name="source"');
     expect(capturedBody).toContain('filename="source-code.zip"');
-    expect(capturedBody).toContain('name="release_notes"');
-    expect(capturedBody).toContain('{"en-US":"Bug fixes and Manifest V3 updates."}');
+    expect(capturedBody).not.toContain('name="release_notes"');
     expect(capturedBody).toContain('name="approval_notes"');
     expect(capturedBody).toContain("Build with pnpm install && pnpm build:firefox (Node 24).");
+
+    expect(capturedPatchContentType).toContain("application/json");
+    expect(JSON.parse(capturedPatchBody)).toEqual({
+      release_notes: { "en-US": "Bug fixes and Manifest V3 updates." },
+    });
 
     expect(result).toEqual({
       ok: true,
