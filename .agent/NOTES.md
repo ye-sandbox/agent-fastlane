@@ -14,9 +14,9 @@ Every command (`init`, `preflight`, `deploy`, `status`) MUST support `--json` an
 | Field | Type | Meaning |
 |---|---|---|
 | `ok` | `boolean` | `true` if the command completed without blocking errors |
-| `command` | `"init" \| "preflight" \| "deploy" \| "status" \| "skill" \| "browser"` | Executed subcommand |
+| `command` | `"init" \| "preflight" \| "deploy" \| "status" \| "skill" \| "browser" \| "screenshots"` | Executed subcommand |
 | `store` | `"chrome" \| "firefox" \| "play" \| "apple" \| "all"` (or canonical comma-joined subset e.g. `"play,apple"`) | Target store scope |
-| `stage` | `"config" \| "preflight" \| "upload" \| "publish" \| "status" \| "skill" \| "browser"` | Lifecycle stage where execution stopped or succeeded |
+| `stage` | `"config" \| "preflight" \| "upload" \| "publish" \| "status" \| "skill" \| "browser" \| "screenshots"` | Lifecycle stage where execution stopped or succeeded |
 | `status` | `string` | Machine-readable state (e.g., `READY`, `DRY_RUN_OK`, `UPLOADED`, `PENDING_REVIEW`, `IN_PROGRESS`, `TESTFLIGHT_DISTRIBUTED`, `PUBLISHED`, `FAILED`) |
 | `actionRequired` | `"none" \| "agent" \| "human"` | Whether an AI agent can self-remediate or a human must intervene |
 | `errorCode` | `string \| null` | Canonical error code (e.g., `MISSING_FIRST_LISTING`, `MISSING_CREDENTIALS`, `POLICY_VIOLATION`) |

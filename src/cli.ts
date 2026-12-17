@@ -8,6 +8,11 @@ import {
   AppleDistributionSchema,
   type FirefoxChannel,
   FirefoxChannelSchema,
+  type ScreenshotPreset,
+  ScreenshotPresetSchema,
+  type ScreenshotTransportMode,
+  ScreenshotTransportSchema,
+  type ScreenshotViewport,
 } from "./config/schema.js";
 import { runDeploy } from "./deploy/run.js";
 import {
@@ -23,6 +28,7 @@ import {
 } from "./envelope.js";
 import { runInit } from "./init/run.js";
 import { runPreflight } from "./preflight/run.js";
+import { parseViewportString, runScreenshots } from "./screenshots/index.js";
 import { runSkill } from "./skill/run.js";
 import { runStatus } from "./status/run.js";
 import { readPackageVersion } from "./version.js";
@@ -54,6 +60,10 @@ export interface ParsedCommandOptions {
   readonly vncPort: number | undefined;
   readonly novncPort: number | undefined;
   readonly targetDir: string | undefined;
+  readonly outputDir: string | undefined;
+  readonly preset: ScreenshotPreset | undefined;
+  readonly viewport: ScreenshotViewport | undefined;
+  readonly transport: ScreenshotTransportMode | undefined;
 }
 
 export type CliParseResult =
@@ -76,6 +86,7 @@ const COMMAND_DEFAULT_STAGE: Record<CliCommand, LifecycleStage> = {
   status: "status",
   skill: "skill",
   browser: "browser",
+  screenshots: "screenshots",
 };
 
 export function renderHelpText(version: string): string {
@@ -94,6 +105,7 @@ export function renderHelpText(version: string): string {
     "  status     Check review and publication status across configured stores",
     "  skill      Inspect or symlink the bundled agent-fastlane SKILL.md (path | show | install)",
     "  browser    Manage real Chrome + headless VNC/CDP session for store login (start | stop | status)",
+    "  screenshots Capture 1280x800 (or store-preset) listing screenshots via CDP/Playwright/agent-browser",
     "",
     "Options:",
     "  --json                        Emit deterministic single-line JSON envelope on stdout",
@@ -115,6 +127,10 @@ export function renderHelpText(version: string): string {
     "  --vnc-port <port>             VNC port for headless `browser start` (default: 5900)",
     "  --novnc-port <port>           noVNC HTTP port for headless `browser start` (default: 6080)",
     "  --target <dir>                Target skills directory for `skill install`",
+    "  --output-dir <dir>            Output directory for `screenshots` (default: .agent-fastlane/screenshots)",
+    "  --preset <name>               Viewport preset for `screenshots` (default: chrome-store)",
+    "  --viewport <WxH>              Custom viewport dimensions for `screenshots` (e.g. 1280x800)",
+    "  --transport <mode>            Screenshot backend: auto, cdp, playwright, or agent-browser",
     "  -h, --help                    Show this help text",
     "  -v, --version                 Show CLI version",
   ].join("\n");
@@ -181,6 +197,10 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
         "vnc-port": { type: "string" },
         "novnc-port": { type: "string" },
         target: { type: "string" },
+        "output-dir": { type: "string" },
+        preset: { type: "string" },
+        viewport: { type: "string" },
+        transport: { type: "string" },
       },
     });
   } catch (error) {
@@ -211,8 +231,9 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
       json,
       command: "init",
       errorCode: "UNKNOWN_COMMAND",
-      message: `Unknown command "${rawCommand ?? ""}". Expected one of: init, preflight, deploy, status, skill, browser.`,
-      nextStep: "Invoke one of: init, preflight, deploy, status, skill, browser (or pass --help).",
+      message: `Unknown command "${rawCommand ?? ""}". Expected one of: init, preflight, deploy, status, skill, browser, screenshots.`,
+      nextStep:
+        "Invoke one of: init, preflight, deploy, status, skill, browser, screenshots (or pass --help).",
     };
   }
 
@@ -372,6 +393,59 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
     };
   }
 
+  const rawPreset = typeof parsed.values.preset === "string" ? parsed.values.preset : undefined;
+  let preset: ScreenshotPreset | undefined;
+  if (rawPreset !== undefined) {
+    const presetResult = ScreenshotPresetSchema.safeParse(rawPreset.trim().toLowerCase());
+    if (!presetResult.success) {
+      return {
+        kind: "error",
+        json,
+        command: commandResult.data,
+        errorCode: "INVALID_ARGUMENTS",
+        message: `Invalid --preset value "${rawPreset}". Expected one of: ${ScreenshotPresetSchema.options.join(", ")}.`,
+        nextStep: "Set --preset to a supported store viewport preset (e.g. chrome-store).",
+      };
+    }
+    preset = presetResult.data;
+  }
+
+  const rawViewport =
+    typeof parsed.values.viewport === "string" ? parsed.values.viewport : undefined;
+  let viewport: ScreenshotViewport | undefined;
+  if (rawViewport !== undefined) {
+    const parsedViewport = parseViewportString(rawViewport);
+    if (parsedViewport === null) {
+      return {
+        kind: "error",
+        json,
+        command: commandResult.data,
+        errorCode: "INVALID_ARGUMENTS",
+        message: `Invalid --viewport value "${rawViewport}". Expected <width>x<height> (e.g. 1280x800).`,
+        nextStep: "Set --viewport to WxH positive integers (e.g. --viewport 1280x800).",
+      };
+    }
+    viewport = parsedViewport;
+  }
+
+  const rawTransport =
+    typeof parsed.values.transport === "string" ? parsed.values.transport : undefined;
+  let transport: ScreenshotTransportMode | undefined;
+  if (rawTransport !== undefined) {
+    const transportResult = ScreenshotTransportSchema.safeParse(rawTransport.trim().toLowerCase());
+    if (!transportResult.success) {
+      return {
+        kind: "error",
+        json,
+        command: commandResult.data,
+        errorCode: "INVALID_ARGUMENTS",
+        message: `Invalid --transport value "${rawTransport}". Expected one of: ${ScreenshotTransportSchema.options.join(", ")}.`,
+        nextStep: "Set --transport to auto, cdp, playwright, or agent-browser.",
+      };
+    }
+    transport = transportResult.data;
+  }
+
   return {
     kind: "command",
     options: {
@@ -402,6 +476,13 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
       vncPort,
       novncPort,
       targetDir: typeof parsed.values.target === "string" ? parsed.values.target.trim() : undefined,
+      outputDir:
+        typeof parsed.values["output-dir"] === "string"
+          ? parsed.values["output-dir"].trim()
+          : undefined,
+      preset,
+      viewport,
+      transport,
     },
   };
 }
@@ -471,7 +552,7 @@ export async function runCli(
         `${JSON.stringify({
           ok: true,
           version,
-          commands: ["init", "preflight", "deploy", "status", "skill", "browser"],
+          commands: ["init", "preflight", "deploy", "status", "skill", "browser", "screenshots"],
         })}\n`,
       );
     } else {
@@ -561,6 +642,23 @@ export async function runCli(
       ...(options.cdpPort !== undefined ? { cdpPort: options.cdpPort } : {}),
       ...(options.vncPort !== undefined ? { vncPort: options.vncPort } : {}),
       ...(options.novncPort !== undefined ? { novncPort: options.novncPort } : {}),
+    });
+    emitEnvelope(envelope, options.json, io);
+    return envelope.ok ? 0 : 1;
+  }
+
+  if (options.command === "screenshots") {
+    const envelope = await runScreenshots({
+      cwd,
+      store: options.store,
+      dryRun: options.dryRun,
+      ...(options.configPath !== undefined ? { configPath: options.configPath } : {}),
+      ...(options.url !== undefined ? { url: options.url } : {}),
+      ...(options.outputDir !== undefined ? { outputDir: options.outputDir } : {}),
+      ...(options.preset !== undefined ? { preset: options.preset } : {}),
+      ...(options.viewport !== undefined ? { viewport: options.viewport } : {}),
+      ...(options.cdpPort !== undefined ? { cdpPort: options.cdpPort } : {}),
+      ...(options.transport !== undefined ? { transport: options.transport } : {}),
     });
     emitEnvelope(envelope, options.json, io);
     return envelope.ok ? 0 : 1;
