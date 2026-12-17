@@ -10,7 +10,8 @@
   },
   "bin": {
     "agent-fastlane": "./dist/cli.js",
-    "afl": "./dist/cli.js"
+    "afl": "./dist/cli.js",
+    "agent-fastlane-mcp": "./dist/mcp-bin.js"
   },
   "exports": {
     ".": {

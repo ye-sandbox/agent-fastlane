@@ -53,4 +53,3 @@ Release/tag only with explicit human request (`[99.1]`).
 
 - Edge Add-ons store adapter (v0.2)
 - Playwright/CDP `1280x800` screenshot harness for store listings (v0.2)
-- Optional thin MCP Server wrapper over the CLI core (post-MVP)
