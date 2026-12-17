@@ -26,6 +26,25 @@ export {
   type TargetStore,
 } from "./manifest.js";
 export {
+  APPLE_MAX_SCREENSHOTS_PER_SET,
+  APPLE_METADATA_LIMITS,
+  APPLE_SCREENSHOT_DIMENSIONS,
+  type AppleLocaleMetadata,
+  auditMetadata,
+  loadAndValidateAppleMetadata,
+  loadAndValidatePlayMetadata,
+  type MetadataAuditSummary,
+  type MetadataFinding,
+  type MetadataImageAsset,
+  type MetadataStore,
+  type ParsedImageInfo,
+  PLAY_IMAGE_RULES,
+  PLAY_METADATA_LIMITS,
+  type PlayLocaleMetadata,
+  parseImageMetadata,
+  type StoreMetadataAuditResult,
+} from "./metadata.js";
+export {
   auditMobileArtifacts,
   type MobileAuditSummary,
   type MobileFinding,
