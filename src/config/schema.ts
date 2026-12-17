@@ -104,12 +104,33 @@ export const AppleStoreConfigSchema = z
 
 export type AppleStoreConfig = z.infer<typeof AppleStoreConfigSchema>;
 
+export const GithubReleasesStoreConfigSchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    artifactPath: NonEmptyStringSchema,
+    artifactPaths: z.array(NonEmptyStringSchema).optional(),
+    owner: NonEmptyStringSchema.optional(),
+    repo: NonEmptyStringSchema.optional(),
+    tagPattern: NonEmptyStringSchema.default("v${version}"),
+    releaseNamePattern: NonEmptyStringSchema.default("v${version}"),
+    targetCommitish: NonEmptyStringSchema.optional(),
+    draft: z.boolean().default(false),
+    prerelease: z.boolean().default(false),
+    generateReleaseNotes: z.boolean().default(false),
+    overwriteAssets: z.boolean().default(true),
+    buildCommand: NonEmptyStringSchema.optional(),
+  })
+  .strict();
+
+export type GithubReleasesStoreConfig = z.infer<typeof GithubReleasesStoreConfigSchema>;
+
 export const StoresConfigSchema = z
   .object({
     chrome: ChromeStoreConfigSchema.optional(),
     firefox: FirefoxStoreConfigSchema.optional(),
     play: PlayStoreConfigSchema.optional(),
     apple: AppleStoreConfigSchema.optional(),
+    github: GithubReleasesStoreConfigSchema.optional(),
   })
   .strict()
   .refine(
@@ -117,9 +138,11 @@ export const StoresConfigSchema = z
       stores.chrome !== undefined ||
       stores.firefox !== undefined ||
       stores.play !== undefined ||
-      stores.apple !== undefined,
+      stores.apple !== undefined ||
+      stores.github !== undefined,
     {
-      message: "At least one store target (chrome, firefox, play, or apple) must be configured.",
+      message:
+        "At least one store target (chrome, firefox, play, apple, or github) must be configured.",
     },
   );
 

@@ -114,6 +114,9 @@ export function resolveTargetStores(
   if ((requested === null || requested.has("apple")) && config.stores.apple?.enabled) {
     targets.push("apple");
   }
+  if ((requested === null || requested.has("github")) && config.stores.github?.enabled) {
+    targets.push("github");
+  }
 
   return targets;
 }

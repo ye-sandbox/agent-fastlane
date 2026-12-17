@@ -11,6 +11,7 @@ import {
 } from "../envelope.js";
 import type { FetchLike } from "../http/client.js";
 import { type CommandRunner, type QualityGatesSummary, runQualityGates } from "./gates.js";
+import { auditGithubArtifacts, type GithubAuditSummary } from "./github.js";
 import { auditManifests, type ManifestAuditSummary, resolveTargetStores } from "./manifest.js";
 import { auditMobileArtifacts, type MobileAuditSummary } from "./mobile.js";
 import { checkPrivacyPolicyUrl, type PrivacyUrlCheckResult } from "./privacy.js";
@@ -168,6 +169,12 @@ export async function runPreflight(options: RunPreflightOptions): Promise<CliEnv
     scope: options.store,
   });
 
+  const githubAudit: GithubAuditSummary = auditGithubArtifacts({
+    cwd: options.cwd,
+    config,
+    scope: options.store,
+  });
+
   const signingAudit = auditSigningAndCredentials({
     cwd: options.cwd,
     env: validatedEnv,
@@ -193,7 +200,10 @@ export async function runPreflight(options: RunPreflightOptions): Promise<CliEnv
     ...(options.sleep !== undefined ? { sleep: options.sleep } : {}),
   });
 
-  const warnings = collectWarnings(manifestAudit, mobileAudit, signingAudit, privacyPolicy);
+  const warnings = [
+    ...collectWarnings(manifestAudit, mobileAudit, signingAudit, privacyPolicy),
+    ...githubAudit.warnings,
+  ];
   const details: Record<string, unknown> = {
     dryRun: options.dryRun,
     configPath,
@@ -202,6 +212,7 @@ export async function runPreflight(options: RunPreflightOptions): Promise<CliEnv
     qualityGates,
     manifests: manifestAudit.stores,
     mobileArtifacts: mobileAudit.checked ? mobileAudit.stores : null,
+    githubArtifacts: githubAudit.checked ? githubAudit.assets : null,
     signingHygiene: signingAudit,
     sourceArchive,
     privacyPolicy,
@@ -238,6 +249,19 @@ export async function runPreflight(options: RunPreflightOptions): Promise<CliEnv
       nextStep:
         mobileAudit.nextStep ??
         "Resolve mobile artifact errors reported in details.mobileArtifacts.",
+      details,
+    });
+  }
+
+  if (!githubAudit.ok && githubAudit.errorCode !== null) {
+    return buildFailureEnvelope({
+      store: options.store,
+      stage: "preflight",
+      actionRequired: githubAudit.actionRequired,
+      errorCode: githubAudit.errorCode,
+      nextStep:
+        githubAudit.nextStep ??
+        "Resolve GitHub release asset errors reported in details.githubArtifacts.",
       details,
     });
   }

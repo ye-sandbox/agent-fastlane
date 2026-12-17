@@ -375,6 +375,10 @@ describe("validated environment & credential resolvers", () => {
         hasAppId: false,
         hasBundleId: false,
       },
+      github: {
+        configured: false,
+        hasRepository: false,
+      },
     });
 
     const serialized = JSON.stringify(summary);

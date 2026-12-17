@@ -10,7 +10,7 @@ export const CliCommandSchema = z.enum([
 ]);
 export type CliCommand = z.infer<typeof CliCommandSchema>;
 
-export const TargetStoreSchema = z.enum(["chrome", "firefox", "play", "apple"]);
+export const TargetStoreSchema = z.enum(["chrome", "firefox", "play", "apple", "github"]);
 export type TargetStore = z.infer<typeof TargetStoreSchema>;
 
 const VALID_TARGET_STORES = new Set<string>(TargetStoreSchema.options);
@@ -36,7 +36,7 @@ export function isValidStoreScope(value: string): boolean {
 
 export const StoreScopeSchema = z.string().trim().refine(isValidStoreScope, {
   message:
-    'Store scope must be "all" or a comma-separated list of unique stores from: chrome, firefox, play, apple.',
+    'Store scope must be "all" or a comma-separated list of unique stores from: chrome, firefox, play, apple, github.',
 });
 export type StoreScope = z.infer<typeof StoreScopeSchema>;
 
@@ -78,8 +78,11 @@ const SECRET_VALUE_PATTERNS: readonly RegExp[] = [
   /\b(Bearer|Basic)\s+[A-Za-z0-9\-._~+/]+=*/gi,
   // JWT tokens (header.payload.signature)
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
-  // Inline key=value / key: value secrets for CWS_ / AMO_ / PLAY_ / ASC_ / generic tokens
-  /\b((?:CWS|AMO|PLAY|ASC)_[A-Z0-9_]*(?:SECRET|TOKEN|KEY|JSON|P8))\s*[:=]\s*[^\s,'"]+/gi,
+  // Inline key=value / key: value secrets for CWS_ / AMO_ / PLAY_ / ASC_ / GITHUB_ / generic tokens
+  /\b((?:CWS|AMO|PLAY|ASC|GITHUB)_[A-Z0-9_]*(?:SECRET|TOKEN|KEY|JSON|P8))\s*[:=]\s*[^\s,'"]+/gi,
+  // GitHub personal access / app tokens
+  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
   // PEM private key blocks
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
 ];
@@ -91,7 +94,7 @@ export function scrubString(input: string): string {
       if (prefix && /^(?:Bearer|Basic)$/i.test(prefix)) {
         return `${prefix} ${REDACTED}`;
       }
-      if (prefix && /^(?:CWS|AMO|PLAY|ASC)_/i.test(prefix)) {
+      if (prefix && /^(?:CWS|AMO|PLAY|ASC|GITHUB)_/i.test(prefix)) {
         return `${prefix}=${REDACTED}`;
       }
       return REDACTED;

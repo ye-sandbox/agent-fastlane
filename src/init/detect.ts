@@ -8,6 +8,7 @@ import {
   type ChromeStoreConfig,
   CONFIG_SCHEMA_VERSION,
   type FirefoxStoreConfig,
+  type GithubReleasesStoreConfig,
   type PackageManager,
   type PlayStoreConfig,
   type ProjectFramework,
@@ -19,6 +20,9 @@ import type { StoreScope, TargetStore } from "../envelope.js";
 const PackageJsonSchema = z.object({
   name: z.string().trim().min(1).optional(),
   packageManager: z.string().trim().min(1).optional(),
+  repository: z
+    .union([z.string(), z.object({ url: z.string().optional() }).passthrough()])
+    .optional(),
   scripts: z.record(z.string(), z.string()).optional(),
   dependencies: z.record(z.string(), z.string()).optional(),
   devDependencies: z.record(z.string(), z.string()).optional(),
@@ -262,6 +266,53 @@ function scopeTargetsStore(
   return scope.split(",").includes(target);
 }
 
+function parseGithubSlugFromUrl(
+  rawUrl: string,
+): { readonly owner: string; readonly repo: string } | undefined {
+  const match = rawUrl.trim().match(/github\.com[:/]([^/]+)\/([^/.]+?)(?:\.git)?\/?$/i);
+  if (match && match[1] && match[2]) {
+    return { owner: match[1], repo: match[2] };
+  }
+  return undefined;
+}
+
+function detectGithubRepository(
+  cwd: string,
+  pkg: Record<string, unknown> | null,
+): { readonly owner: string; readonly repo: string } | undefined {
+  if (pkg !== null) {
+    const repoField = pkg.repository;
+    if (typeof repoField === "string") {
+      const parsed = parseGithubSlugFromUrl(repoField);
+      if (parsed !== undefined) {
+        return parsed;
+      }
+    } else if (typeof repoField === "object" && repoField !== null) {
+      const url = (repoField as Record<string, unknown>).url;
+      if (typeof url === "string") {
+        const parsed = parseGithubSlugFromUrl(url);
+        if (parsed !== undefined) {
+          return parsed;
+        }
+      }
+    }
+  }
+
+  const gitConfigPath = join(cwd, ".git", "config");
+  if (existsSync(gitConfigPath)) {
+    try {
+      const content = readFileSync(gitConfigPath, "utf8");
+      const urlMatch = content.match(/^\s*url\s*=\s*(.+)$/m);
+      if (urlMatch?.[1]) {
+        return parseGithubSlugFromUrl(urlMatch[1]);
+      }
+    } catch {
+      // Ignore unreadable .git/config
+    }
+  }
+  return undefined;
+}
+
 export interface ProjectDetectionResult {
   readonly framework: ProjectFramework;
   readonly packageManager: PackageManager;
@@ -419,6 +470,8 @@ function buildQualityGates(
 }
 
 function buildStoresConfig(params: {
+  readonly cwd: string;
+  readonly pkg: Record<string, unknown> | null;
   readonly framework: ProjectFramework;
   readonly pm: PackageManager;
   readonly scripts: Readonly<Record<string, string>> | undefined;
@@ -428,7 +481,8 @@ function buildStoresConfig(params: {
   readonly android: AndroidDetection;
   readonly ios: IosDetection;
 }): StoresConfig {
-  const { framework, pm, scripts, store, manifestPath, geckoAddonId, android, ios } = params;
+  const { cwd, pkg, framework, pm, scripts, store, manifestPath, geckoAddonId, android, ios } =
+    params;
 
   let chrome: ChromeStoreConfig | undefined;
   let firefox: FirefoxStoreConfig | undefined;
@@ -544,11 +598,37 @@ function buildStoresConfig(params: {
     ...(appleBuild !== undefined ? { buildCommand: appleBuild } : {}),
   };
 
+  const githubArtifactPath =
+    framework === "android"
+      ? android.hasAndroidSubdir
+        ? "android/app/build/outputs/apk/release/*.apk"
+        : "app/build/outputs/apk/release/*.apk"
+      : framework === "ios"
+        ? appleArtifactPath
+        : framework === "wxt"
+          ? ".output/*.zip"
+          : "dist/*.zip";
+  const githubBuild = pickScriptCommand(pm, scripts, ["build"]);
+  const githubRepo = detectGithubRepository(cwd, pkg);
+  const github: GithubReleasesStoreConfig = {
+    enabled: true,
+    artifactPath: githubArtifactPath,
+    ...(githubRepo !== undefined ? { owner: githubRepo.owner, repo: githubRepo.repo } : {}),
+    tagPattern: "v${version}",
+    releaseNamePattern: "v${version}",
+    draft: false,
+    prerelease: false,
+    generateReleaseNotes: false,
+    overwriteAssets: true,
+    ...(githubBuild !== undefined ? { buildCommand: githubBuild } : {}),
+  };
+
   return {
     ...(scopeTargetsStore(store, "chrome", framework) ? { chrome } : {}),
     ...(scopeTargetsStore(store, "firefox", framework) ? { firefox } : {}),
     ...(scopeTargetsStore(store, "play", framework) ? { play } : {}),
     ...(scopeTargetsStore(store, "apple", framework) ? { apple } : {}),
+    ...(scopeTargetsStore(store, "github", framework) ? { github } : {}),
   };
 }
 
@@ -643,6 +723,8 @@ export function detectExtensionProject(
     packageManager,
     qualityGates: buildQualityGates(packageManager, pkg?.scripts),
     stores: buildStoresConfig({
+      cwd,
+      pkg,
       framework,
       pm: packageManager,
       scripts: pkg?.scripts,

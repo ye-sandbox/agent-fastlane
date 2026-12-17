@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   AmoAdapterError,
@@ -12,10 +13,14 @@ import {
   createAmoV5Client,
   createAscV1Client,
   createCwsV2Client,
+  createGithubReleasesClient,
   createPlayV3Client,
+  GithubAdapterError,
+  type GithubDeployResult,
   PlayAdapterError,
   type PlayPublishResult,
   type PlayUploadResult,
+  resolveGithubTagName,
 } from "../adapters/index.js";
 import { buildChromeBrowserFallback, resolveArtifactPath } from "../config/browser-fallback.js";
 import {
@@ -23,6 +28,7 @@ import {
   resolveAppleCredentials,
   resolveChromeCredentials,
   resolveFirefoxCredentials,
+  resolveGithubCredentials,
   resolvePlayCredentials,
   type ValidatedEnv,
 } from "../config/env.js";
@@ -33,6 +39,7 @@ import type {
   ChromeStoreConfig,
   FirefoxChannel,
   FirefoxStoreConfig,
+  GithubReleasesStoreConfig,
   PlayStoreConfig,
 } from "../config/schema.js";
 import {
@@ -45,6 +52,7 @@ import {
 } from "../envelope.js";
 import type { FetchLike } from "../http/client.js";
 import type { CommandRunner } from "../preflight/gates.js";
+import { collectConfiguredGithubArtifactPaths } from "../preflight/github.js";
 import { resolveTargetStores, type TargetStore } from "../preflight/manifest.js";
 import { runPreflight } from "../preflight/run.js";
 
@@ -64,6 +72,7 @@ export interface RunDeployOptions {
   readonly distribution?: AppleDistribution;
   readonly versionName?: string;
   readonly buildNumber?: string;
+  readonly tag?: string;
   readonly commandRunner?: CommandRunner;
   readonly gateTimeoutMs?: number;
   readonly fetchImpl?: FetchLike;
@@ -76,6 +85,8 @@ export interface RunDeployOptions {
   readonly playApiBaseUrl?: string;
   readonly playOauthTokenUrl?: string;
   readonly ascApiBaseUrl?: string;
+  readonly githubApiBaseUrl?: string;
+  readonly githubUploadsBaseUrl?: string;
   readonly pollIntervalMs?: number;
   readonly maxPollAttempts?: number;
 }
@@ -85,8 +96,18 @@ export interface StoreDeploySuccess {
   readonly store: TargetStore;
   readonly stage: "upload" | "publish";
   readonly status: string;
-  readonly upload: CwsUploadResult | AmoUploadResult | PlayUploadResult | AscUploadResult;
-  readonly publish?: CwsPublishResult | AmoVersionResult | PlayPublishResult | AscPublishResult;
+  readonly upload:
+    | CwsUploadResult
+    | AmoUploadResult
+    | PlayUploadResult
+    | AscUploadResult
+    | GithubDeployResult;
+  readonly publish?:
+    | CwsPublishResult
+    | AmoVersionResult
+    | PlayPublishResult
+    | AscPublishResult
+    | GithubDeployResult;
 }
 
 export interface StoreDeployFailure {
@@ -712,6 +733,187 @@ async function deployAppleStore(params: {
   }
 }
 
+function readPackageVersionFallback(cwd: string): string | undefined {
+  const pkgPath = resolve(cwd, "package.json");
+  if (!existsSync(pkgPath)) {
+    return undefined;
+  }
+  try {
+    const parsed = JSON.parse(readFileSync(pkgPath, "utf8")) as Record<string, unknown>;
+    return typeof parsed.version === "string" && parsed.version.trim().length > 0
+      ? parsed.version.trim()
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function deployGithubStore(params: {
+  readonly cwd: string;
+  readonly storeConfig: GithubReleasesStoreConfig;
+  readonly env: ValidatedEnv;
+  readonly options: RunDeployOptions;
+}): Promise<StoreDeployOutcome> {
+  const resolved = resolveGithubCredentials(params.env, params.storeConfig);
+  if (!resolved.ok) {
+    return {
+      ok: false,
+      store: "github",
+      stage: "config",
+      status: "FAILED",
+      actionRequired: resolved.actionRequired,
+      errorCode: resolved.errorCode,
+      nextStep: resolved.nextStep,
+      details: {
+        missingKeys: resolved.missingKeys,
+      },
+    };
+  }
+
+  const configuredPaths = collectConfiguredGithubArtifactPaths(params.storeConfig);
+  const resolvedArtifactPaths: string[] = [];
+  for (const configuredPath of configuredPaths) {
+    const resolvedArtifact = resolveArtifactPath(params.cwd, configuredPath, "github");
+    if (!resolvedArtifact.ok) {
+      return {
+        ok: false,
+        store: "github",
+        stage: "upload",
+        status: "FAILED",
+        actionRequired: "agent",
+        errorCode: resolvedArtifact.errorCode,
+        nextStep: resolvedArtifact.nextStep,
+        details: {
+          artifactPath: configuredPath,
+          matches: resolvedArtifact.matches,
+          message: resolvedArtifact.message,
+        },
+      };
+    }
+    resolvedArtifactPaths.push(resolvedArtifact.path);
+  }
+
+  try {
+    const version = params.options.versionName ?? readPackageVersionFallback(params.cwd);
+    const tagName =
+      params.options.tag ?? resolveGithubTagName(params.storeConfig.tagPattern, version);
+    const releaseName = resolveGithubTagName(params.storeConfig.releaseNamePattern, version);
+    const effectiveDraft = params.options.publish ? params.storeConfig.draft : true;
+
+    const client = createGithubReleasesClient({
+      credentials: resolved,
+      ...(params.options.githubApiBaseUrl !== undefined
+        ? { apiBaseUrl: params.options.githubApiBaseUrl }
+        : {}),
+      ...(params.options.githubUploadsBaseUrl !== undefined
+        ? { uploadsBaseUrl: params.options.githubUploadsBaseUrl }
+        : {}),
+      ...(params.options.fetchImpl !== undefined ? { fetchImpl: params.options.fetchImpl } : {}),
+      ...(params.options.sleep !== undefined ? { sleep: params.options.sleep } : {}),
+      ...(params.options.httpTimeoutMs !== undefined
+        ? { timeoutMs: params.options.httpTimeoutMs }
+        : {}),
+    });
+
+    const deployOptions = {
+      tagName,
+      releaseName,
+      ...(params.options.releaseNotes !== undefined ? { body: params.options.releaseNotes } : {}),
+      ...(params.storeConfig.targetCommitish !== undefined
+        ? { targetCommitish: params.storeConfig.targetCommitish }
+        : {}),
+      draft: effectiveDraft,
+      prerelease: params.storeConfig.prerelease,
+      generateReleaseNotes: params.storeConfig.generateReleaseNotes,
+      overwriteAssets: params.storeConfig.overwriteAssets,
+      artifactPaths: resolvedArtifactPaths,
+    };
+
+    if (params.options.dryRun) {
+      const previews = client.previewDeploy(deployOptions);
+      const dryRunResult: GithubDeployResult = {
+        ok: true,
+        owner: resolved.owner,
+        repo: resolved.repo,
+        releaseId: 0,
+        tagName,
+        releaseName,
+        htmlUrl: `https://github.com/${resolved.owner}/${resolved.repo}/releases/tag/${encodeURIComponent(tagName)}`,
+        draft: effectiveDraft,
+        prerelease: params.storeConfig.prerelease,
+        created: true,
+        status: effectiveDraft
+          ? "DRAFT"
+          : params.storeConfig.prerelease
+            ? "PRERELEASE"
+            : "PUBLISHED",
+        assets: [],
+        uploadedAt: new Date().toISOString(),
+      };
+      return {
+        ok: true,
+        store: "github",
+        stage: params.options.publish ? "publish" : "upload",
+        status: "DRY_RUN_OK",
+        upload: {
+          ...dryRunResult,
+          requests: previews,
+        } as GithubDeployResult,
+      };
+    }
+
+    const result = await client.deployRelease(deployOptions);
+    if (!params.options.publish) {
+      return {
+        ok: true,
+        store: "github",
+        stage: "upload",
+        status: "UPLOADED",
+        upload: result,
+      };
+    }
+
+    return {
+      ok: true,
+      store: "github",
+      stage: "publish",
+      status: result.status,
+      upload: result,
+      publish: result,
+    };
+  } catch (error) {
+    if (error instanceof GithubAdapterError) {
+      return {
+        ok: false,
+        store: "github",
+        stage: error.stage,
+        status: "FAILED",
+        actionRequired: error.actionRequired,
+        errorCode: error.code,
+        nextStep: error.nextStep,
+        ...(error.httpStatus !== undefined ? { statusCode: error.httpStatus } : {}),
+        details: {
+          message: error.message,
+          ...error.details,
+        },
+      };
+    }
+
+    const message =
+      error instanceof Error ? scrubString(error.message) : "GitHub Releases deployment failed.";
+    return {
+      ok: false,
+      store: "github",
+      stage: "upload",
+      status: "FAILED",
+      actionRequired: "agent",
+      errorCode: "GITHUB_DEPLOY_ERROR",
+      nextStep: "Inspect GitHub Releases configuration and retry.",
+      details: { message },
+    };
+  }
+}
+
 function summarizeSuccessStatus(
   outcomes: readonly StoreDeploySuccess[],
   dryRun: boolean,
@@ -899,6 +1101,13 @@ export async function runDeploy(options: RunDeployOptions): Promise<CliEnvelope>
       outcome = await deployAppleStore({
         cwd: options.cwd,
         storeConfig: config.stores.apple,
+        env: validatedEnv,
+        options,
+      });
+    } else if (targetStore === "github" && config.stores.github !== undefined) {
+      outcome = await deployGithubStore({
+        cwd: options.cwd,
+        storeConfig: config.stores.github,
         env: validatedEnv,
         options,
       });

@@ -5,6 +5,7 @@ import type {
   AppleStoreConfig,
   ChromeStoreConfig,
   FirefoxStoreConfig,
+  GithubReleasesStoreConfig,
   PlayStoreConfig,
 } from "./schema.js";
 
@@ -54,9 +55,19 @@ export const AscEnvSchema = z.object({
 
 export type AscEnv = z.infer<typeof AscEnvSchema>;
 
+export const GithubEnvSchema = z.object({
+  GITHUB_TOKEN: OptionalEnvStringSchema,
+  GITHUB_REPOSITORY: OptionalEnvStringSchema,
+  GITHUB_OWNER: OptionalEnvStringSchema,
+  GITHUB_REPO: OptionalEnvStringSchema,
+});
+
+export type GithubEnv = z.infer<typeof GithubEnvSchema>;
+
 export const FastlaneEnvSchema = CwsEnvSchema.extend(AmoEnvSchema.shape)
   .extend(PlayEnvSchema.shape)
-  .extend(AscEnvSchema.shape);
+  .extend(AscEnvSchema.shape)
+  .extend(GithubEnvSchema.shape);
 
 export type ValidatedEnv = z.infer<typeof FastlaneEnvSchema>;
 
@@ -388,6 +399,80 @@ export function resolveAppleCredentials(
   };
 }
 
+export type ResolvedGithubCredentials =
+  | {
+      readonly ok: true;
+      readonly token: string;
+      readonly owner: string;
+      readonly repo: string;
+    }
+  | {
+      readonly ok: false;
+      readonly errorCode: "MISSING_CREDENTIALS";
+      readonly actionRequired: "human" | "agent";
+      readonly missingKeys: readonly string[];
+      readonly nextStep: string;
+    };
+
+function parseGithubRepositorySlug(
+  slug: string | undefined,
+): { readonly owner: string; readonly repo: string } | undefined {
+  if (slug === undefined) {
+    return undefined;
+  }
+  const parts = slug
+    .trim()
+    .split("/")
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0);
+  if (parts.length !== 2 || parts[0] === undefined || parts[1] === undefined) {
+    return undefined;
+  }
+  return { owner: parts[0], repo: parts[1] };
+}
+
+export function resolveGithubCredentials(
+  env: ValidatedEnv,
+  storeConfig?: GithubReleasesStoreConfig,
+): ResolvedGithubCredentials {
+  const fromRepoSlug = parseGithubRepositorySlug(env.GITHUB_REPOSITORY);
+  const owner = storeConfig?.owner ?? env.GITHUB_OWNER ?? fromRepoSlug?.owner;
+  const repo = storeConfig?.repo ?? env.GITHUB_REPO ?? fromRepoSlug?.repo;
+
+  const missing: string[] = [];
+  if (env.GITHUB_TOKEN === undefined) {
+    missing.push("GITHUB_TOKEN");
+  }
+  if (owner === undefined) {
+    missing.push("GITHUB_OWNER (or stores.github.owner / GITHUB_REPOSITORY)");
+  }
+  if (repo === undefined) {
+    missing.push("GITHUB_REPO (or stores.github.repo / GITHUB_REPOSITORY)");
+  }
+
+  if (
+    missing.length > 0 ||
+    env.GITHUB_TOKEN === undefined ||
+    owner === undefined ||
+    repo === undefined
+  ) {
+    return {
+      ok: false,
+      errorCode: "MISSING_CREDENTIALS",
+      actionRequired: env.GITHUB_TOKEN === undefined ? "human" : "agent",
+      missingKeys: missing,
+      nextStep: `Provide ${missing.join(", ")} in .env, environment variables, or agent-fastlane.config.json.`,
+    };
+  }
+
+  return {
+    ok: true,
+    token: env.GITHUB_TOKEN,
+    owner,
+    repo,
+  };
+}
+
 export interface EnvPresenceSummary {
   readonly chrome: {
     readonly authMode: ChromeAuthMode | "none";
@@ -406,6 +491,10 @@ export interface EnvPresenceSummary {
     readonly configured: boolean;
     readonly hasAppId: boolean;
     readonly hasBundleId: boolean;
+  };
+  readonly github: {
+    readonly configured: boolean;
+    readonly hasRepository: boolean;
   };
 }
 
@@ -442,6 +531,12 @@ export function summarizeEnvPresence(env: ValidatedEnv): EnvPresenceSummary {
         env.ASC_PRIVATE_KEY !== undefined,
       hasAppId: env.ASC_APP_ID !== undefined,
       hasBundleId: env.ASC_BUNDLE_ID !== undefined,
+    },
+    github: {
+      configured: env.GITHUB_TOKEN !== undefined,
+      hasRepository:
+        parseGithubRepositorySlug(env.GITHUB_REPOSITORY) !== undefined ||
+        (env.GITHUB_OWNER !== undefined && env.GITHUB_REPO !== undefined),
     },
   };
 }

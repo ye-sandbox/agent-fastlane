@@ -48,6 +48,7 @@ export interface ParsedCommandOptions {
   readonly distribution: AppleDistribution | undefined;
   readonly versionName: string | undefined;
   readonly buildNumber: string | undefined;
+  readonly tag: string | undefined;
   readonly subcommand: string | undefined;
   readonly url: string | undefined;
   readonly cdpPort: number | undefined;
@@ -90,14 +91,14 @@ export function renderHelpText(version: string): string {
     "Commands:",
     "  init       Detect project layout and generate agent-fastlane.config.json",
     "  preflight  Run quality gates, manifest/mobile artifact audit, source archive check, and privacy URL probe",
-    "  deploy     Upload or publish packages to Chrome Web Store, Firefox AMO, Google Play, and/or Apple App Store",
+    "  deploy     Upload or publish packages to Chrome Web Store, Firefox AMO, Google Play, Apple App Store, and/or GitHub Releases",
     "  status     Check review and publication status across configured stores",
     "  skill      Inspect or symlink the bundled agent-fastlane SKILL.md (path | show | install)",
     "  browser    Manage real Chrome + headless VNC/CDP session for store login (start | stop | status)",
     "",
     "Options:",
     "  --json                        Emit deterministic single-line JSON envelope on stdout",
-    "  --stores <list>               Target stores: chrome, firefox, play, apple, comma lists, or all (default: all)",
+    "  --stores <list>               Target stores: chrome, firefox, play, apple, github, comma lists, or all (default: all)",
     "  --config <path>               Path to agent-fastlane.config.json",
     "  --dry-run                     Validate and preview without writing or publishing side effects",
     "  --publish                     Explicitly submit uploaded packages for store publication",
@@ -105,8 +106,9 @@ export function renderHelpText(version: string): string {
     "  --channel <listed|unlisted>   Override Firefox AMO distribution channel",
     "  --track <name>                Override Google Play track (internal, alpha, beta, production, or custom)",
     "  --distribution <mode>         Apple distribution target: testflight or appstore",
-    "  --version-name <version>      App version string (e.g. 1.2.3 for Apple CFBundleShortVersionString / Play release name)",
+    "  --version-name <version>      App version string (e.g. 1.2.3 for Apple CFBundleShortVersionString / Play release name / GitHub tag)",
     "  --build-number <build>        Apple CFBundleVersion build number for App Store Connect uploads",
+    "  --tag <tag>                   Explicit GitHub Release tag override (e.g. v1.2.3)",
     "  --deploy-percentage <1-100>   Staged rollout percentage for Chrome Web Store or Google Play",
     "  --release-notes <text>        Release notes payload for store submission",
     "  --approval-notes <text>       Reviewer approval notes (e.g. Firefox AMO / Apple App Review instructions)",
@@ -173,6 +175,7 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
         distribution: { type: "string" },
         "version-name": { type: "string" },
         "build-number": { type: "string" },
+        tag: { type: "string" },
         "deploy-percentage": { type: "string" },
         "release-notes": { type: "string" },
         "approval-notes": { type: "string" },
@@ -238,8 +241,9 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
       json,
       command: commandResult.data,
       errorCode: "INVALID_STORE_SCOPE",
-      message: `Invalid --stores value "${rawStores ?? ""}". Expected chrome, firefox, play, apple, comma-separated combinations, or all.`,
-      nextStep: "Set --stores to chrome, firefox, play, apple, a comma-separated list, or all.",
+      message: `Invalid --stores value "${rawStores ?? ""}". Expected chrome, firefox, play, apple, github, comma-separated combinations, or all.`,
+      nextStep:
+        "Set --stores to chrome, firefox, play, apple, github, a comma-separated list, or all.",
     };
   }
 
@@ -298,6 +302,7 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
     typeof parsed.values["build-number"] === "string"
       ? parsed.values["build-number"].trim()
       : undefined;
+  const rawTag = typeof parsed.values.tag === "string" ? parsed.values.tag.trim() : undefined;
 
   const rawDeployPercentage =
     typeof parsed.values["deploy-percentage"] === "string"
@@ -396,6 +401,7 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
       distribution,
       versionName: rawVersionName && rawVersionName.length > 0 ? rawVersionName : undefined,
       buildNumber: rawBuildNumber && rawBuildNumber.length > 0 ? rawBuildNumber : undefined,
+      tag: rawTag && rawTag.length > 0 ? rawTag : undefined,
       subcommand,
       url: typeof parsed.values.url === "string" ? parsed.values.url.trim() : undefined,
       cdpPort,
@@ -537,6 +543,7 @@ export async function runCli(
       ...(options.distribution !== undefined ? { distribution: options.distribution } : {}),
       ...(options.versionName !== undefined ? { versionName: options.versionName } : {}),
       ...(options.buildNumber !== undefined ? { buildNumber: options.buildNumber } : {}),
+      ...(options.tag !== undefined ? { tag: options.tag } : {}),
       ...(options.deployPercentage !== undefined
         ? { deployPercentage: options.deployPercentage }
         : {}),
@@ -570,6 +577,8 @@ export async function runCli(
     cwd,
     store: options.store,
     ...(options.configPath !== undefined ? { configPath: options.configPath } : {}),
+    ...(options.tag !== undefined ? { tag: options.tag } : {}),
+    ...(options.versionName !== undefined ? { versionName: options.versionName } : {}),
   });
   emitEnvelope(envelope, options.json, io);
   return envelope.ok ? 0 : 1;
