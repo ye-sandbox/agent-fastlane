@@ -1,8 +1,16 @@
 {
   "name": "agent-fastlane",
-  "version": "0.1.0",
-  "description": "AI-first Fastlane CLI and Agent Skill for automated web extension validation, packaging, and store submissions (Chrome Web Store API v2 & Firefox AMO API v5).",
+  "version": "0.2.0",
+  "description": "AI-first Fastlane CLI and Agent Skill for automated validation, packaging, and store submissions across Chrome Web Store, Microsoft Edge Add-ons, Firefox Add-ons (AMO), Google Play Store, Apple App Store / TestFlight, and GitHub Releases.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ye-sandbox/agent-fastlane.git"
+  },
+  "homepage": "https://github.com/ye-sandbox/agent-fastlane#readme",
+  "bugs": {
+    "url": "https://github.com/ye-sandbox/agent-fastlane/issues"
+  },
   "type": "module",
   "packageManager": "pnpm@12.16.1",
   "engines": {
