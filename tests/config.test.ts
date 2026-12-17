@@ -362,6 +362,10 @@ describe("validated environment & credential resolvers", () => {
         hasPublisherId: true,
         hasExtensionId: true,
       },
+      edge: {
+        configured: false,
+        hasProductId: false,
+      },
       firefox: {
         configured: true,
         hasAddonId: false,

@@ -7,6 +7,7 @@ import {
   type AppleStoreConfig,
   type ChromeStoreConfig,
   CONFIG_SCHEMA_VERSION,
+  type EdgeStoreConfig,
   type FirefoxStoreConfig,
   type PackageManager,
   type PlayStoreConfig,
@@ -431,11 +432,15 @@ function buildStoresConfig(params: {
   const { framework, pm, scripts, store, manifestPath, geckoAddonId, android, ios } = params;
 
   let chrome: ChromeStoreConfig | undefined;
+  let edge: EdgeStoreConfig | undefined;
   let firefox: FirefoxStoreConfig | undefined;
 
   if (framework === "wxt") {
     const chromeBuild =
       pickScriptCommand(pm, scripts, ["zip:chrome", "zip", "build:chrome", "build"]) ??
+      formatExecCommand(pm, "wxt zip");
+    const edgeBuild =
+      pickScriptCommand(pm, scripts, ["zip:edge", "build:edge", "zip:chrome", "zip", "build"]) ??
       formatExecCommand(pm, "wxt zip");
     const firefoxBuild =
       pickScriptCommand(pm, scripts, ["zip:firefox", "build:firefox"]) ??
@@ -447,6 +452,13 @@ function buildStoresConfig(params: {
       manifestPath: ".output/chrome-mv3/manifest.json",
       buildCommand: chromeBuild,
       publishTarget: "default",
+    };
+
+    edge = {
+      enabled: true,
+      artifactPath: ".output/*-chrome.zip",
+      manifestPath: ".output/chrome-mv3/manifest.json",
+      buildCommand: edgeBuild,
     };
 
     firefox = {
@@ -463,6 +475,9 @@ function buildStoresConfig(params: {
     const chromeBuild =
       pickScriptCommand(pm, scripts, ["build:chrome", "build"]) ??
       formatExecCommand(pm, "vite build");
+    const edgeBuild =
+      pickScriptCommand(pm, scripts, ["build:edge", "build:chrome", "build"]) ??
+      formatExecCommand(pm, "vite build");
     const firefoxBuild =
       pickScriptCommand(pm, scripts, ["build:firefox", "build"]) ??
       formatExecCommand(pm, "vite build");
@@ -473,6 +488,13 @@ function buildStoresConfig(params: {
       manifestPath: "dist/manifest.json",
       buildCommand: chromeBuild,
       publishTarget: "default",
+    };
+
+    edge = {
+      enabled: true,
+      artifactPath: "dist",
+      manifestPath: "dist/manifest.json",
+      buildCommand: edgeBuild,
     };
 
     firefox = {
@@ -490,6 +512,7 @@ function buildStoresConfig(params: {
     const manifestDir = dirname(resolvedManifestPath);
     const artifactPath = manifestDir === "." ? "." : manifestDir;
     const chromeBuild = pickScriptCommand(pm, scripts, ["build:chrome", "build"]);
+    const edgeBuild = pickScriptCommand(pm, scripts, ["build:edge", "build:chrome", "build"]);
     const firefoxBuild = pickScriptCommand(pm, scripts, ["build:firefox", "build"]);
     const hasBuild = chromeBuild !== undefined || firefoxBuild !== undefined;
 
@@ -499,6 +522,13 @@ function buildStoresConfig(params: {
       manifestPath: resolvedManifestPath,
       ...(chromeBuild !== undefined ? { buildCommand: chromeBuild } : {}),
       publishTarget: "default",
+    };
+
+    edge = {
+      enabled: true,
+      artifactPath,
+      manifestPath: resolvedManifestPath,
+      ...(edgeBuild !== undefined ? { buildCommand: edgeBuild } : {}),
     };
 
     firefox = {
@@ -546,6 +576,7 @@ function buildStoresConfig(params: {
 
   return {
     ...(scopeTargetsStore(store, "chrome", framework) ? { chrome } : {}),
+    ...(scopeTargetsStore(store, "edge", framework) ? { edge } : {}),
     ...(scopeTargetsStore(store, "firefox", framework) ? { firefox } : {}),
     ...(scopeTargetsStore(store, "play", framework) ? { play } : {}),
     ...(scopeTargetsStore(store, "apple", framework) ? { apple } : {}),

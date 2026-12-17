@@ -183,8 +183,9 @@ export async function runPreflight(options: RunPreflightOptions): Promise<CliEnv
       : null;
 
   const requirePrivacyRecommendation =
-    manifestAudit.stores.some((s) => s.store === "chrome" || s.hasHostOrDataPermissions) ||
-    mobileAudit.checked;
+    manifestAudit.stores.some(
+      (s) => s.store === "chrome" || s.store === "edge" || s.hasHostOrDataPermissions,
+    ) || mobileAudit.checked;
   const privacyPolicy = await checkPrivacyPolicyUrl({
     requireRecommendation: requirePrivacyRecommendation,
     ...(config.privacyPolicyUrl !== undefined ? { privacyPolicyUrl: config.privacyPolicyUrl } : {}),

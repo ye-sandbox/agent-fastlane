@@ -110,7 +110,7 @@ describe("parseCliArgs", () => {
       },
     });
 
-    expect(parseCliArgs(["deploy", "--stores", "apple,play,chrome,firefox"])).toMatchObject({
+    expect(parseCliArgs(["deploy", "--stores", "apple,play,chrome,edge,firefox"])).toMatchObject({
       kind: "command",
       options: { command: "deploy", store: "all" },
     });
