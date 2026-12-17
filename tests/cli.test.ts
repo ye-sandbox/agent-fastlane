@@ -71,6 +71,10 @@ describe("parseCliArgs", () => {
         vncPort: undefined,
         novncPort: undefined,
         targetDir: undefined,
+        outputDir: undefined,
+        preset: undefined,
+        viewport: undefined,
+        transport: undefined,
       },
     });
 
@@ -277,6 +281,56 @@ describe("runCli", () => {
       status: "FAILED",
       actionRequired: "agent",
       errorCode: "CONFIG_NOT_FOUND",
+    });
+  });
+
+  it("parses screenshots flags and executes screenshots --dry-run --json", async () => {
+    const parsed = parseCliArgs([
+      "screenshots",
+      "--url",
+      "https://example.com/demo",
+      "--output-dir",
+      "./shots",
+      "--preset",
+      "chrome-store",
+      "--viewport",
+      "1280x800",
+      "--transport",
+      "cdp",
+      "--cdp-port",
+      "9222",
+      "--dry-run",
+      "--json",
+    ]);
+    expect(parsed.kind).toBe("command");
+    if (parsed.kind === "command") {
+      expect(parsed.options.command).toBe("screenshots");
+      expect(parsed.options.preset).toBe("chrome-store");
+      expect(parsed.options.viewport).toEqual({ width: 1280, height: 800, deviceScaleFactor: 1 });
+      expect(parsed.options.transport).toBe("cdp");
+      expect(parsed.options.outputDir).toBe("./shots");
+    }
+
+    const invalidViewport = parseCliArgs(["screenshots", "--viewport", "bad"]);
+    expect(invalidViewport).toMatchObject({
+      kind: "error",
+      errorCode: "INVALID_ARGUMENTS",
+    });
+
+    const buf = createBufferIo();
+    const exitCode = await runCli(
+      ["screenshots", "--url", "https://example.com", "--dry-run", "--json"],
+      buf.io,
+      "0.1.0",
+      "/tmp",
+    );
+    expect(exitCode).toBe(0);
+    const envelope = CliEnvelopeSchema.parse(JSON.parse(buf.getStdout()));
+    expect(envelope).toMatchObject({
+      ok: true,
+      command: "screenshots",
+      stage: "screenshots",
+      status: "DRY_RUN_OK",
     });
   });
 

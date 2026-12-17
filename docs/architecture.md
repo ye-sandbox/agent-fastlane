@@ -5,7 +5,7 @@
 ## Layered Design
 
 1. **CLI Layer (`src/cli.ts`, `src/envelope.ts`)**
-   - Parses commands (`init`, `preflight`, `deploy`, `status`, `skill`, `browser`) and global/store flags (`--json`, `--stores`, `--config`, `--dry-run`, `--publish`, `--channel`, `--track`, `--distribution`, `--version-name`, `--build-number`, `--deploy-percentage`, `--release-notes`, `--approval-notes`, `--url`, `--cdp-port`, `--vnc-port`, `--target`, `--help`, `--version`) using Node's `node:util` `parseArgs`.
+   - Parses commands (`init`, `preflight`, `deploy`, `status`, `skill`, `browser`, `screenshots`) and global/store flags (`--json`, `--stores`, `--config`, `--dry-run`, `--publish`, `--channel`, `--track`, `--distribution`, `--version-name`, `--build-number`, `--deploy-percentage`, `--release-notes`, `--approval-notes`, `--url`, `--cdp-port`, `--vnc-port`, `--novnc-port`, `--output-dir`, `--preset`, `--viewport`, `--transport`, `--target`, `--help`, `--version`) using Node's `node:util` `parseArgs`.
    - Validates configuration and `process.env` schemas with `zod`.
    - Guarantees a single structured JSON object on stdout when `--json` is enabled, with all credentials scrubbed (`CWS_*`, `AMO_*`, `PLAY_*`, `ASC_*`, Bearer/JWT, PEM keys).
 
@@ -28,7 +28,10 @@
    - When Chrome Web Store has no initial `extensionId`, `preflight`, `deploy`, and `status` fail fast with `errorCode: "MISSING_FIRST_LISTING"`, `actionRequired: "agent"`, and `details.browserFallback` (`artifactPath`, `manifestPath`, `dashboardUrl`, `privacyPolicyUrl`, `targetEnvKey`).
    - The `agent-browser` playbook in `SKILL.md` prohibits T3 Code `preview_*` tools and default `agent-browser --headed open` for Google / store console auth (blocked by Google's *"This browser or app may not be secure"* check). Instead, it directs the agent to launch real `/usr/bin/google-chrome` with `--remote-debugging-port=9222` and `--user-data-dir="$HOME/.agent-browser/chrome-auth"` (avoiding `--enable-automation`) — starting a temporary `Xvfb` + `openbox` + `x11vnc` (`0.0.0.0:5900`) session with a random one-time password when headless (`DISPLAY` unset) so the human can connect from another machine — attach `agent-browser --session "$SESSION" --cdp 9222`, pause for human auth/2FA/CAPTCHA completion, upload the `.zip` via `@eN` refs, extract `CWS_EXTENSION_ID`, update `.env` or `agent-fastlane.config.json`, close and tear down the browser/VNC session, and resume `preflight` / `deploy`.
 
-
 5. **Optional Thin MCP Server Wrapper (`src/mcp/`, `src/mcp-bin.ts`)**
    - Exposes `agent-fastlane-mcp` over stdio JSON-RPC 2.0 (`initialize`, `ping`, `tools/list`, `tools/call`) wrapping `runInit`, `runPreflight`, `runDeploy`, and `runStatus` without duplicating business logic.
    - Enforces strict Zod input schemas (rejecting raw credential fields) and returns the canonical `CliEnvelope` (`createEnvelope` + `scrubSecrets`/`scrubString`) as both `content[0].text` and `structuredContent`.
+
+6. **Store Screenshot Harness (`src/screenshots/`)**
+   - Captures `1280x800` (`chrome-store`, `firefox-amo`) and store-specific viewport preset (`chrome-small`, `play-phone`, `apple-iphone-67`, `apple-ipad-13`) PNG assets for web extensions (`extensionPath` resolved via `chrome-extension://<id>/...`) and web/mobile preview URLs.
+   - Supports `cdp` (native WebSocket + `/json/list` with zero extra runtime dependencies), `playwright` (optional dynamic import), and `agent-browser` transports, plus `--dry-run` planning and structured `assets` / `failures` reporting in the `--json` envelope.

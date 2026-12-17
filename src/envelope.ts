@@ -7,6 +7,7 @@ export const CliCommandSchema = z.enum([
   "status",
   "skill",
   "browser",
+  "screenshots",
 ]);
 export type CliCommand = z.infer<typeof CliCommandSchema>;
 
@@ -48,6 +49,7 @@ export const LifecycleStageSchema = z.enum([
   "status",
   "skill",
   "browser",
+  "screenshots",
 ]);
 export type LifecycleStage = z.infer<typeof LifecycleStageSchema>;
 

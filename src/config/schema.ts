@@ -29,9 +29,90 @@ export type ApplePlatform = z.infer<typeof ApplePlatformSchema>;
 export const AppleDistributionSchema = z.enum(["testflight", "appstore"]);
 export type AppleDistribution = z.infer<typeof AppleDistributionSchema>;
 
+export const ScreenshotPresetSchema = z.enum([
+  "chrome-store",
+  "chrome-small",
+  "firefox-amo",
+  "play-phone",
+  "apple-iphone-67",
+  "apple-ipad-13",
+]);
+export type ScreenshotPreset = z.infer<typeof ScreenshotPresetSchema>;
+
+export const ScreenshotTransportSchema = z.enum(["auto", "cdp", "playwright", "agent-browser"]);
+export type ScreenshotTransportMode = z.infer<typeof ScreenshotTransportSchema>;
+
 const NonEmptyStringSchema = z.string().trim().min(1);
 
 const HttpUrlSchema = z.url({ protocol: /^https?$/ });
+
+export const ScreenshotViewportSchema = z
+  .object({
+    width: z.number().int().positive(),
+    height: z.number().int().positive(),
+    deviceScaleFactor: z.number().positive().max(4).default(1),
+  })
+  .strict();
+export type ScreenshotViewport = z.infer<typeof ScreenshotViewportSchema>;
+
+export const ScreenshotStepSchema = z.discriminatedUnion("action", [
+  z
+    .object({
+      action: z.literal("click"),
+      selector: NonEmptyStringSchema,
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("type"),
+      selector: NonEmptyStringSchema,
+      text: z.string(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("wait"),
+      ms: z.number().int().nonnegative().max(30_000),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("waitForSelector"),
+      selector: NonEmptyStringSchema,
+      timeoutMs: z.number().int().positive().max(30_000).optional(),
+    })
+    .strict(),
+]);
+export type ScreenshotStep = z.infer<typeof ScreenshotStepSchema>;
+
+export const ScreenshotScenarioSchema = z
+  .object({
+    name: NonEmptyStringSchema,
+    url: HttpUrlSchema.optional(),
+    extensionPath: NonEmptyStringSchema.optional(),
+    preset: ScreenshotPresetSchema.optional(),
+    viewport: ScreenshotViewportSchema.optional(),
+    waitForSelector: NonEmptyStringSchema.optional(),
+    delayMs: z.number().int().nonnegative().max(30_000).optional(),
+    fullPage: z.boolean().default(false),
+    steps: z.array(ScreenshotStepSchema).optional(),
+  })
+  .strict()
+  .refine((scenario) => scenario.url !== undefined || scenario.extensionPath !== undefined, {
+    message: "Screenshot scenario must specify either `url` or `extensionPath`.",
+  });
+export type ScreenshotScenario = z.infer<typeof ScreenshotScenarioSchema>;
+
+export const ScreenshotsConfigSchema = z
+  .object({
+    outputDir: NonEmptyStringSchema.default(".agent-fastlane/screenshots"),
+    preset: ScreenshotPresetSchema.default("chrome-store"),
+    viewport: ScreenshotViewportSchema.optional(),
+    extensionDir: NonEmptyStringSchema.optional(),
+    scenarios: z.array(ScreenshotScenarioSchema).min(1),
+  })
+  .strict();
+export type ScreenshotsConfig = z.infer<typeof ScreenshotsConfigSchema>;
 
 export const QualityGatesSchema = z
   .object({
@@ -134,6 +215,7 @@ export const AgentFastlaneConfigSchema = z
     privacyPolicyUrl: HttpUrlSchema.optional(),
     qualityGates: QualityGatesSchema.default({}),
     stores: StoresConfigSchema,
+    screenshots: ScreenshotsConfigSchema.optional(),
   })
   .strict();
 
