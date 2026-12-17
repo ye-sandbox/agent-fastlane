@@ -4,6 +4,7 @@ import { MISSING_FIRST_LISTING_NEXT_STEP } from "./browser-fallback.js";
 import type {
   AppleStoreConfig,
   ChromeStoreConfig,
+  EdgeStoreConfig,
   FirefoxStoreConfig,
   PlayStoreConfig,
 } from "./schema.js";
@@ -54,9 +55,18 @@ export const AscEnvSchema = z.object({
 
 export type AscEnv = z.infer<typeof AscEnvSchema>;
 
+export const EdgeEnvSchema = z.object({
+  EDGE_CLIENT_ID: OptionalEnvStringSchema,
+  EDGE_API_KEY: OptionalEnvStringSchema,
+  EDGE_PRODUCT_ID: OptionalEnvStringSchema,
+});
+
+export type EdgeEnv = z.infer<typeof EdgeEnvSchema>;
+
 export const FastlaneEnvSchema = CwsEnvSchema.extend(AmoEnvSchema.shape)
   .extend(PlayEnvSchema.shape)
-  .extend(AscEnvSchema.shape);
+  .extend(AscEnvSchema.shape)
+  .extend(EdgeEnvSchema.shape);
 
 export type ValidatedEnv = z.infer<typeof FastlaneEnvSchema>;
 
@@ -388,11 +398,70 @@ export function resolveAppleCredentials(
   };
 }
 
+export type ResolvedEdgeCredentials =
+  | {
+      readonly ok: true;
+      readonly clientId: string;
+      readonly apiKey: string;
+      readonly productId: string;
+    }
+  | {
+      readonly ok: false;
+      readonly errorCode: "MISSING_CREDENTIALS";
+      readonly actionRequired: "human";
+      readonly missingKeys: readonly string[];
+      readonly nextStep: string;
+    };
+
+export function resolveEdgeCredentials(
+  env: ValidatedEnv,
+  storeConfig?: EdgeStoreConfig,
+): ResolvedEdgeCredentials {
+  const productId = env.EDGE_PRODUCT_ID ?? storeConfig?.productId;
+  const missing: string[] = [];
+
+  if (env.EDGE_CLIENT_ID === undefined) {
+    missing.push("EDGE_CLIENT_ID");
+  }
+  if (env.EDGE_API_KEY === undefined) {
+    missing.push("EDGE_API_KEY");
+  }
+  if (productId === undefined) {
+    missing.push("EDGE_PRODUCT_ID");
+  }
+
+  if (
+    missing.length > 0 ||
+    env.EDGE_CLIENT_ID === undefined ||
+    env.EDGE_API_KEY === undefined ||
+    productId === undefined
+  ) {
+    return {
+      ok: false,
+      errorCode: "MISSING_CREDENTIALS",
+      actionRequired: "human",
+      missingKeys: missing,
+      nextStep: `Generate Edge Add-ons API v1.1 credentials in Microsoft Partner Center and set ${missing.join(", ")} (or stores.edge.productId for productId) in .env or CI secrets.`,
+    };
+  }
+
+  return {
+    ok: true,
+    clientId: env.EDGE_CLIENT_ID,
+    apiKey: env.EDGE_API_KEY,
+    productId,
+  };
+}
+
 export interface EnvPresenceSummary {
   readonly chrome: {
     readonly authMode: ChromeAuthMode | "none";
     readonly hasPublisherId: boolean;
     readonly hasExtensionId: boolean;
+  };
+  readonly edge: {
+    readonly configured: boolean;
+    readonly hasProductId: boolean;
   };
   readonly firefox: {
     readonly configured: boolean;
@@ -426,6 +495,10 @@ export function summarizeEnvPresence(env: ValidatedEnv): EnvPresenceSummary {
       authMode: chromeAuthMode,
       hasPublisherId: env.CWS_PUBLISHER_ID !== undefined,
       hasExtensionId: env.CWS_EXTENSION_ID !== undefined,
+    },
+    edge: {
+      configured: env.EDGE_CLIENT_ID !== undefined && env.EDGE_API_KEY !== undefined,
+      hasProductId: env.EDGE_PRODUCT_ID !== undefined,
     },
     firefox: {
       configured: env.AMO_API_KEY !== undefined && env.AMO_API_SECRET !== undefined,

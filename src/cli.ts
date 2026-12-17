@@ -90,14 +90,14 @@ export function renderHelpText(version: string): string {
     "Commands:",
     "  init       Detect project layout and generate agent-fastlane.config.json",
     "  preflight  Run quality gates, manifest/mobile artifact audit, source archive check, and privacy URL probe",
-    "  deploy     Upload or publish packages to Chrome Web Store, Firefox AMO, Google Play, and/or Apple App Store",
+    "  deploy     Upload or publish packages to Chrome Web Store, Edge Add-ons, Firefox AMO, Google Play, and/or Apple App Store",
     "  status     Check review and publication status across configured stores",
     "  skill      Inspect or symlink the bundled agent-fastlane SKILL.md (path | show | install)",
     "  browser    Manage real Chrome + headless VNC/CDP session for store login (start | stop | status)",
     "",
     "Options:",
     "  --json                        Emit deterministic single-line JSON envelope on stdout",
-    "  --stores <list>               Target stores: chrome, firefox, play, apple, comma lists, or all (default: all)",
+    "  --stores <list>               Target stores: chrome, edge, firefox, play, apple, comma lists, or all (default: all)",
     "  --config <path>               Path to agent-fastlane.config.json",
     "  --dry-run                     Validate and preview without writing or publishing side effects",
     "  --publish                     Explicitly submit uploaded packages for store publication",
@@ -238,8 +238,9 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
       json,
       command: commandResult.data,
       errorCode: "INVALID_STORE_SCOPE",
-      message: `Invalid --stores value "${rawStores ?? ""}". Expected chrome, firefox, play, apple, comma-separated combinations, or all.`,
-      nextStep: "Set --stores to chrome, firefox, play, apple, a comma-separated list, or all.",
+      message: `Invalid --stores value "${rawStores ?? ""}". Expected chrome, edge, firefox, play, apple, comma-separated combinations, or all.`,
+      nextStep:
+        "Set --stores to chrome, edge, firefox, play, apple, a comma-separated list, or all.",
     };
   }
 

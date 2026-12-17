@@ -58,6 +58,19 @@ export const ChromeStoreConfigSchema = z
 
 export type ChromeStoreConfig = z.infer<typeof ChromeStoreConfigSchema>;
 
+export const EdgeStoreConfigSchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    artifactPath: NonEmptyStringSchema,
+    manifestPath: NonEmptyStringSchema,
+    buildCommand: NonEmptyStringSchema.optional(),
+    productId: NonEmptyStringSchema.optional(),
+    notes: NonEmptyStringSchema.optional(),
+  })
+  .strict();
+
+export type EdgeStoreConfig = z.infer<typeof EdgeStoreConfigSchema>;
+
 export const FirefoxStoreConfigSchema = z
   .object({
     enabled: z.boolean().default(true),
@@ -107,6 +120,7 @@ export type AppleStoreConfig = z.infer<typeof AppleStoreConfigSchema>;
 export const StoresConfigSchema = z
   .object({
     chrome: ChromeStoreConfigSchema.optional(),
+    edge: EdgeStoreConfigSchema.optional(),
     firefox: FirefoxStoreConfigSchema.optional(),
     play: PlayStoreConfigSchema.optional(),
     apple: AppleStoreConfigSchema.optional(),
@@ -115,11 +129,13 @@ export const StoresConfigSchema = z
   .refine(
     (stores) =>
       stores.chrome !== undefined ||
+      stores.edge !== undefined ||
       stores.firefox !== undefined ||
       stores.play !== undefined ||
       stores.apple !== undefined,
     {
-      message: "At least one store target (chrome, firefox, play, or apple) must be configured.",
+      message:
+        "At least one store target (chrome, edge, firefox, play, or apple) must be configured.",
     },
   );
 

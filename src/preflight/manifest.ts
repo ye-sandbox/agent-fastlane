@@ -6,6 +6,7 @@ import type { ValidatedEnv } from "../config/env.js";
 import type {
   AgentFastlaneConfig,
   ChromeStoreConfig,
+  EdgeStoreConfig,
   FirefoxStoreConfig,
 } from "../config/schema.js";
 import {
@@ -104,6 +105,9 @@ export function resolveTargetStores(
 
   if ((requested === null || requested.has("chrome")) && config.stores.chrome?.enabled) {
     targets.push("chrome");
+  }
+  if ((requested === null || requested.has("edge")) && config.stores.edge?.enabled) {
+    targets.push("edge");
   }
   if ((requested === null || requested.has("firefox")) && config.stores.firefox?.enabled) {
     targets.push("firefox");
@@ -300,38 +304,33 @@ function auditCommonManifestFields(
   return { hasHostOrDataPermissions };
 }
 
-function auditChromeManifest(params: {
+function auditChromiumMv3Manifest(params: {
+  readonly store: "chrome" | "edge";
   readonly cwd: string;
-  readonly storeConfig: ChromeStoreConfig;
-  readonly env: ValidatedEnv;
+  readonly manifestPathValue: string;
+  readonly identifier: string | null;
+  readonly missingIdentifierFinding?: ManifestFinding;
 }): StoreManifestAuditResult {
-  const { cwd, storeConfig, env } = params;
-  const manifestPath = resolve(cwd, storeConfig.manifestPath);
+  const { store, cwd, manifestPathValue, identifier, missingIdentifierFinding } = params;
+  const storeLabel = store === "chrome" ? "Chrome Web Store" : "Microsoft Edge Add-ons";
+  const manifestPath = resolve(cwd, manifestPathValue);
   const findings: ManifestFinding[] = [];
-  const extensionId = env.CWS_EXTENSION_ID ?? storeConfig.extensionId ?? null;
 
-  if (extensionId === null) {
-    findings.push({
-      store: "chrome",
-      severity: "error",
-      code: "MISSING_FIRST_LISTING",
-      message:
-        "Chrome Web Store `extensionId` is not configured (`CWS_EXTENSION_ID` or `stores.chrome.extensionId`).",
-      field: "extensionId",
-    });
+  if (identifier === null && missingIdentifierFinding !== undefined) {
+    findings.push(missingIdentifierFinding);
   }
 
-  const loaded = readAndParseManifest(manifestPath, "chrome");
+  const loaded = readAndParseManifest(manifestPath, store);
   if (!loaded.ok) {
     findings.push(loaded.finding);
     return {
-      store: "chrome",
+      store,
       ok: false,
       manifestPath,
       manifestVersion: null,
       version: null,
       addonId: null,
-      extensionId,
+      extensionId: identifier,
       hasHostOrDataPermissions: false,
       findings,
     };
@@ -340,10 +339,10 @@ function auditChromeManifest(params: {
   const { manifest } = loaded;
   if (manifest.manifest_version !== 3) {
     findings.push({
-      store: "chrome",
+      store,
       severity: "error",
       code: "POLICY_VIOLATION",
-      message: `Chrome Web Store requires \`manifest_version: 3\` (found ${String(manifest.manifest_version ?? "undefined")}).`,
+      message: `${storeLabel} requires \`manifest_version: 3\` (found ${String(manifest.manifest_version ?? "undefined")}).`,
       field: "manifest_version",
     });
   }
@@ -351,7 +350,7 @@ function auditChromeManifest(params: {
   const { hasHostOrDataPermissions } = auditCommonManifestFields(
     manifest,
     dirname(manifestPath),
-    "chrome",
+    store,
     findings,
   );
 
@@ -359,10 +358,10 @@ function auditChromeManifest(params: {
   for (const requiredSize of ["16", "48", "128"] as const) {
     if (icons[requiredSize] === undefined) {
       findings.push({
-        store: "chrome",
+        store,
         severity: "error",
         code: "POLICY_VIOLATION",
-        message: `Chrome Web Store manifest requires icon size "${requiredSize}" in \`icons\`.`,
+        message: `${storeLabel} manifest requires icon size "${requiredSize}" in \`icons\`.`,
         field: `icons.${requiredSize}`,
       });
     }
@@ -371,11 +370,10 @@ function auditChromeManifest(params: {
   const permissions = manifest.permissions ?? [];
   if (manifest.manifest_version === 3 && permissions.includes("webRequestBlocking")) {
     findings.push({
-      store: "chrome",
+      store,
       severity: "error",
       code: "POLICY_VIOLATION",
-      message:
-        "Permission `webRequestBlocking` is prohibited in Chrome MV3 store submissions; use `declarativeNetRequest`.",
+      message: `Permission \`webRequestBlocking\` is prohibited in ${storeLabel} MV3 submissions; use \`declarativeNetRequest\`.`,
       field: "permissions",
     });
   }
@@ -389,10 +387,10 @@ function auditChromeManifest(params: {
       pattern.includes("*://*/*")
     ) {
       findings.push({
-        store: "chrome",
+        store,
         severity: "error",
         code: "POLICY_VIOLATION",
-        message: `\`externally_connectable.matches\` entry "${pattern}" is overly broad and rejected by Chrome Web Store.`,
+        message: `\`externally_connectable.matches\` entry "${pattern}" is overly broad and rejected by ${storeLabel}.`,
         field: "externally_connectable.matches",
       });
     }
@@ -400,16 +398,60 @@ function auditChromeManifest(params: {
 
   const hasErrors = findings.some((f) => f.severity === "error");
   return {
-    store: "chrome",
+    store,
     ok: !hasErrors,
     manifestPath,
     manifestVersion: manifest.manifest_version ?? null,
     version: manifest.version ?? null,
     addonId: null,
-    extensionId,
+    extensionId: identifier,
     hasHostOrDataPermissions,
     findings,
   };
+}
+
+function auditChromeManifest(params: {
+  readonly cwd: string;
+  readonly storeConfig: ChromeStoreConfig;
+  readonly env: ValidatedEnv;
+}): StoreManifestAuditResult {
+  const extensionId = params.env.CWS_EXTENSION_ID ?? params.storeConfig.extensionId ?? null;
+  return auditChromiumMv3Manifest({
+    store: "chrome",
+    cwd: params.cwd,
+    manifestPathValue: params.storeConfig.manifestPath,
+    identifier: extensionId,
+    missingIdentifierFinding: {
+      store: "chrome",
+      severity: "error",
+      code: "MISSING_FIRST_LISTING",
+      message:
+        "Chrome Web Store `extensionId` is not configured (`CWS_EXTENSION_ID` or `stores.chrome.extensionId`).",
+      field: "extensionId",
+    },
+  });
+}
+
+function auditEdgeManifest(params: {
+  readonly cwd: string;
+  readonly storeConfig: EdgeStoreConfig;
+  readonly env: ValidatedEnv;
+}): StoreManifestAuditResult {
+  const productId = params.env.EDGE_PRODUCT_ID ?? params.storeConfig.productId ?? null;
+  return auditChromiumMv3Manifest({
+    store: "edge",
+    cwd: params.cwd,
+    manifestPathValue: params.storeConfig.manifestPath,
+    identifier: productId,
+    missingIdentifierFinding: {
+      store: "edge",
+      severity: "warning",
+      code: "MISSING_PRODUCT_ID",
+      message:
+        "Microsoft Edge Add-ons `productId` is not configured (`EDGE_PRODUCT_ID` or `stores.edge.productId`).",
+      field: "productId",
+    },
+  });
 }
 
 function auditFirefoxManifest(params: {
@@ -548,6 +590,15 @@ export function auditManifests(params: {
         auditChromeManifest({
           cwd: params.cwd,
           storeConfig: params.config.stores.chrome,
+          env: params.env,
+        }),
+      );
+    }
+    if (target === "edge" && params.config.stores.edge !== undefined) {
+      stores.push(
+        auditEdgeManifest({
+          cwd: params.cwd,
+          storeConfig: params.config.stores.edge,
           env: params.env,
         }),
       );

@@ -12,7 +12,11 @@ import {
   createAmoV5Client,
   createAscV1Client,
   createCwsV2Client,
+  createEdgeV1Client,
   createPlayV3Client,
+  EdgeAdapterError,
+  type EdgePublishResult,
+  type EdgeUploadResult,
   PlayAdapterError,
   type PlayPublishResult,
   type PlayUploadResult,
@@ -22,6 +26,7 @@ import {
   loadValidatedEnv,
   resolveAppleCredentials,
   resolveChromeCredentials,
+  resolveEdgeCredentials,
   resolveFirefoxCredentials,
   resolvePlayCredentials,
   type ValidatedEnv,
@@ -31,6 +36,7 @@ import type {
   AppleDistribution,
   AppleStoreConfig,
   ChromeStoreConfig,
+  EdgeStoreConfig,
   FirefoxChannel,
   FirefoxStoreConfig,
   PlayStoreConfig,
@@ -72,6 +78,7 @@ export interface RunDeployOptions {
   readonly nowMs?: () => number;
   readonly cwsApiBaseUrl?: string;
   readonly cwsOauthTokenUrl?: string;
+  readonly edgeApiBaseUrl?: string;
   readonly amoApiBaseUrl?: string;
   readonly playApiBaseUrl?: string;
   readonly playOauthTokenUrl?: string;
@@ -85,8 +92,18 @@ export interface StoreDeploySuccess {
   readonly store: TargetStore;
   readonly stage: "upload" | "publish";
   readonly status: string;
-  readonly upload: CwsUploadResult | AmoUploadResult | PlayUploadResult | AscUploadResult;
-  readonly publish?: CwsPublishResult | AmoVersionResult | PlayPublishResult | AscPublishResult;
+  readonly upload:
+    | CwsUploadResult
+    | EdgeUploadResult
+    | AmoUploadResult
+    | PlayUploadResult
+    | AscUploadResult;
+  readonly publish?:
+    | CwsPublishResult
+    | EdgePublishResult
+    | AmoVersionResult
+    | PlayPublishResult
+    | AscPublishResult;
 }
 
 export interface StoreDeployFailure {
@@ -266,6 +283,139 @@ async function deployChromeStore(params: {
       actionRequired: "agent",
       errorCode: "CWS_DEPLOY_ERROR",
       nextStep: "Inspect Chrome Web Store configuration and retry.",
+      details: { message },
+    };
+  }
+}
+
+async function deployEdgeStore(params: {
+  readonly cwd: string;
+  readonly storeConfig: EdgeStoreConfig;
+  readonly env: ValidatedEnv;
+  readonly options: RunDeployOptions;
+}): Promise<StoreDeployOutcome> {
+  const resolved = resolveEdgeCredentials(params.env, params.storeConfig);
+  if (!resolved.ok) {
+    return {
+      ok: false,
+      store: "edge",
+      stage: "config",
+      status: "FAILED",
+      actionRequired: resolved.actionRequired,
+      errorCode: resolved.errorCode,
+      nextStep: resolved.nextStep,
+      details: {
+        missingKeys: resolved.missingKeys,
+      },
+    };
+  }
+
+  try {
+    const client = createEdgeV1Client({
+      credentials: resolved,
+      ...(params.options.edgeApiBaseUrl !== undefined
+        ? { apiBaseUrl: params.options.edgeApiBaseUrl }
+        : {}),
+      ...(params.options.fetchImpl !== undefined ? { fetchImpl: params.options.fetchImpl } : {}),
+      ...(params.options.sleep !== undefined ? { sleep: params.options.sleep } : {}),
+      ...(params.options.httpTimeoutMs !== undefined
+        ? { timeoutMs: params.options.httpTimeoutMs }
+        : {}),
+      ...(params.options.nowMs !== undefined ? { nowMs: params.options.nowMs } : {}),
+    });
+
+    const resolvedArtifact = resolveArtifactPath(
+      params.cwd,
+      params.storeConfig.artifactPath,
+      "edge",
+    );
+    if (!resolvedArtifact.ok) {
+      return {
+        ok: false,
+        store: "edge",
+        stage: "upload",
+        status: "FAILED",
+        actionRequired: "agent",
+        errorCode: resolvedArtifact.errorCode,
+        nextStep: resolvedArtifact.nextStep,
+        details: {
+          artifactPath: params.storeConfig.artifactPath,
+          matches: resolvedArtifact.matches,
+          message: resolvedArtifact.message,
+        },
+      };
+    }
+
+    const uploadResult = await client.upload({
+      artifactPath: resolvedArtifact.path,
+      dryRun: params.options.dryRun,
+      ...(params.options.pollIntervalMs !== undefined
+        ? { pollIntervalMs: params.options.pollIntervalMs }
+        : {}),
+      ...(params.options.maxPollAttempts !== undefined
+        ? { maxPollAttempts: params.options.maxPollAttempts }
+        : {}),
+    });
+
+    if (!params.options.publish) {
+      return {
+        ok: true,
+        store: "edge",
+        stage: "upload",
+        status: uploadResult.status,
+        upload: uploadResult,
+      };
+    }
+
+    const notes =
+      params.options.approvalNotes ?? params.options.releaseNotes ?? params.storeConfig.notes;
+    const publishResult = await client.publish({
+      ...(notes !== undefined ? { notes } : {}),
+      dryRun: params.options.dryRun,
+      ...(params.options.pollIntervalMs !== undefined
+        ? { pollIntervalMs: params.options.pollIntervalMs }
+        : {}),
+      ...(params.options.maxPollAttempts !== undefined
+        ? { maxPollAttempts: params.options.maxPollAttempts }
+        : {}),
+    });
+
+    return {
+      ok: true,
+      store: "edge",
+      stage: "publish",
+      status: publishResult.status,
+      upload: uploadResult,
+      publish: publishResult,
+    };
+  } catch (error) {
+    if (error instanceof EdgeAdapterError) {
+      return {
+        ok: false,
+        store: "edge",
+        stage: error.stage,
+        status: "FAILED",
+        actionRequired: error.actionRequired,
+        errorCode: error.errorCode,
+        nextStep: error.nextStep,
+        statusCode: error.statusCode,
+        details: {
+          message: error.message,
+          ...error.details,
+        },
+      };
+    }
+
+    const message =
+      error instanceof Error ? scrubString(error.message) : "Edge Add-ons deployment failed.";
+    return {
+      ok: false,
+      store: "edge",
+      stage: "upload",
+      status: "FAILED",
+      actionRequired: "agent",
+      errorCode: "EDGE_DEPLOY_ERROR",
+      nextStep: "Inspect Edge Add-ons configuration and retry.",
       details: { message },
     };
   }
@@ -878,6 +1028,13 @@ export async function runDeploy(options: RunDeployOptions): Promise<CliEnvelope>
       outcome = await deployChromeStore({
         cwd: options.cwd,
         storeConfig: config.stores.chrome,
+        env: validatedEnv,
+        options,
+      });
+    } else if (targetStore === "edge" && config.stores.edge !== undefined) {
+      outcome = await deployEdgeStore({
+        cwd: options.cwd,
+        storeConfig: config.stores.edge,
         env: validatedEnv,
         options,
       });

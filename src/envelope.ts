@@ -10,7 +10,7 @@ export const CliCommandSchema = z.enum([
 ]);
 export type CliCommand = z.infer<typeof CliCommandSchema>;
 
-export const TargetStoreSchema = z.enum(["chrome", "firefox", "play", "apple"]);
+export const TargetStoreSchema = z.enum(["chrome", "edge", "firefox", "play", "apple"]);
 export type TargetStore = z.infer<typeof TargetStoreSchema>;
 
 const VALID_TARGET_STORES = new Set<string>(TargetStoreSchema.options);
@@ -36,7 +36,7 @@ export function isValidStoreScope(value: string): boolean {
 
 export const StoreScopeSchema = z.string().trim().refine(isValidStoreScope, {
   message:
-    'Store scope must be "all" or a comma-separated list of unique stores from: chrome, firefox, play, apple.',
+    'Store scope must be "all" or a comma-separated list of unique stores from: chrome, edge, firefox, play, apple.',
 });
 export type StoreScope = z.infer<typeof StoreScopeSchema>;
 
@@ -74,12 +74,12 @@ const SENSITIVE_KEY_PATTERN =
   /(token|secret|password|passwd|authorization|api[-_]?key|private[-_]?key|credential|cookie|jwt|service[-_]?account)/i;
 
 const SECRET_VALUE_PATTERNS: readonly RegExp[] = [
-  // Bearer / Basic auth headers
-  /\b(Bearer|Basic)\s+[A-Za-z0-9\-._~+/]+=*/gi,
+  // Bearer / Basic / ApiKey auth headers
+  /\b(Bearer|Basic|ApiKey)\s+[A-Za-z0-9\-._~+/]+=*/gi,
   // JWT tokens (header.payload.signature)
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
-  // Inline key=value / key: value secrets for CWS_ / AMO_ / PLAY_ / ASC_ / generic tokens
-  /\b((?:CWS|AMO|PLAY|ASC)_[A-Z0-9_]*(?:SECRET|TOKEN|KEY|JSON|P8))\s*[:=]\s*[^\s,'"]+/gi,
+  // Inline key=value / key: value secrets for CWS_ / AMO_ / PLAY_ / ASC_ / EDGE_ / generic tokens
+  /\b((?:CWS|AMO|PLAY|ASC|EDGE)_[A-Z0-9_]*(?:SECRET|TOKEN|KEY|JSON|P8))\s*[:=]\s*[^\s,'"]+/gi,
   // PEM private key blocks
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
 ];
@@ -88,10 +88,10 @@ export function scrubString(input: string): string {
   let result = input;
   for (const pattern of SECRET_VALUE_PATTERNS) {
     result = result.replace(pattern, (_match, prefix: string | undefined) => {
-      if (prefix && /^(?:Bearer|Basic)$/i.test(prefix)) {
+      if (prefix && /^(?:Bearer|Basic|ApiKey)$/i.test(prefix)) {
         return `${prefix} ${REDACTED}`;
       }
-      if (prefix && /^(?:CWS|AMO|PLAY|ASC)_/i.test(prefix)) {
+      if (prefix && /^(?:CWS|AMO|PLAY|ASC|EDGE)_/i.test(prefix)) {
         return `${prefix}=${REDACTED}`;
       }
       return REDACTED;

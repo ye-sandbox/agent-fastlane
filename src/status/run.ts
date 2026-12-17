@@ -9,7 +9,10 @@ import {
   createAmoV5Client,
   createAscV1Client,
   createCwsV2Client,
+  createEdgeV1Client,
   createPlayV3Client,
+  EdgeAdapterError,
+  type EdgeFetchStatusResult,
   PlayAdapterError,
   type PlayFetchStatusResult,
 } from "../adapters/index.js";
@@ -18,6 +21,7 @@ import {
   loadValidatedEnv,
   resolveAppleCredentials,
   resolveChromeCredentials,
+  resolveEdgeCredentials,
   resolveFirefoxCredentials,
   resolvePlayCredentials,
   type ValidatedEnv,
@@ -26,6 +30,7 @@ import { loadConfig } from "../config/load.js";
 import type {
   AppleStoreConfig,
   ChromeStoreConfig,
+  EdgeStoreConfig,
   FirefoxStoreConfig,
   PlayStoreConfig,
 } from "../config/schema.js";
@@ -52,6 +57,7 @@ export interface RunStatusOptions {
   readonly nowMs?: () => number;
   readonly cwsApiBaseUrl?: string;
   readonly cwsOauthTokenUrl?: string;
+  readonly edgeApiBaseUrl?: string;
   readonly amoApiBaseUrl?: string;
   readonly playApiBaseUrl?: string;
   readonly playOauthTokenUrl?: string;
@@ -65,6 +71,7 @@ export interface StoreStatusSuccess {
   readonly status: string;
   readonly result:
     | CwsFetchStatusResult
+    | EdgeFetchStatusResult
     | AmoFetchStatusResult
     | PlayFetchStatusResult
     | AscFetchStatusResult;
@@ -180,6 +187,82 @@ async function fetchChromeStatus(params: {
       actionRequired: "agent",
       errorCode: "CWS_STATUS_ERROR",
       nextStep: "Inspect Chrome Web Store credentials and retry `agent-fastlane status`.",
+      details: { message },
+    };
+  }
+}
+
+async function fetchEdgeStatus(params: {
+  readonly storeConfig: EdgeStoreConfig;
+  readonly env: ValidatedEnv;
+  readonly options: RunStatusOptions;
+}): Promise<StoreStatusOutcome> {
+  const resolved = resolveEdgeCredentials(params.env, params.storeConfig);
+  if (!resolved.ok) {
+    return {
+      ok: false,
+      store: "edge",
+      stage: "config",
+      status: "FAILED",
+      actionRequired: resolved.actionRequired,
+      errorCode: resolved.errorCode,
+      nextStep: resolved.nextStep,
+      details: {
+        missingKeys: resolved.missingKeys,
+      },
+    };
+  }
+
+  try {
+    const client = createEdgeV1Client({
+      credentials: resolved,
+      ...(params.options.edgeApiBaseUrl !== undefined
+        ? { apiBaseUrl: params.options.edgeApiBaseUrl }
+        : {}),
+      ...(params.options.fetchImpl !== undefined ? { fetchImpl: params.options.fetchImpl } : {}),
+      ...(params.options.sleep !== undefined ? { sleep: params.options.sleep } : {}),
+      ...(params.options.httpTimeoutMs !== undefined
+        ? { timeoutMs: params.options.httpTimeoutMs }
+        : {}),
+      ...(params.options.nowMs !== undefined ? { nowMs: params.options.nowMs } : {}),
+    });
+
+    const result = await client.fetchStatus();
+    return {
+      ok: true,
+      store: "edge",
+      stage: "status",
+      status: result.status,
+      result,
+    };
+  } catch (error) {
+    if (error instanceof EdgeAdapterError) {
+      return {
+        ok: false,
+        store: "edge",
+        stage: error.stage,
+        status: "FAILED",
+        actionRequired: error.actionRequired,
+        errorCode: error.errorCode,
+        nextStep: error.nextStep,
+        statusCode: error.statusCode,
+        details: {
+          message: error.message,
+          ...error.details,
+        },
+      };
+    }
+
+    const message =
+      error instanceof Error ? scrubString(error.message) : "Edge Add-ons status check failed.";
+    return {
+      ok: false,
+      store: "edge",
+      stage: "status",
+      status: "FAILED",
+      actionRequired: "agent",
+      errorCode: "EDGE_STATUS_ERROR",
+      nextStep: "Inspect Edge Add-ons credentials and retry `agent-fastlane status`.",
       details: { message },
     };
   }
@@ -526,6 +609,12 @@ export async function runStatus(options: RunStatusOptions): Promise<CliEnvelope>
     if (targetStore === "chrome" && config.stores.chrome !== undefined) {
       outcome = await fetchChromeStatus({
         storeConfig: config.stores.chrome,
+        env: validatedEnv,
+        options,
+      });
+    } else if (targetStore === "edge" && config.stores.edge !== undefined) {
+      outcome = await fetchEdgeStatus({
+        storeConfig: config.stores.edge,
         env: validatedEnv,
         options,
       });
