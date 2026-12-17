@@ -11,6 +11,13 @@ export {
   runQualityGates,
 } from "./gates.js";
 export {
+  auditGithubArtifacts,
+  collectConfiguredGithubArtifactPaths,
+  type GithubArtifactEntry,
+  type GithubArtifactFinding,
+  type GithubAuditSummary,
+} from "./github.js";
+export {
   auditManifests,
   type ManifestAuditSummary,
   type ManifestFinding,

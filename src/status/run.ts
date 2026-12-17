@@ -10,11 +10,15 @@ import {
   createAscV1Client,
   createCwsV2Client,
   createEdgeV1Client,
+  createGithubReleasesClient,
   createPlayV3Client,
   EdgeAdapterError,
   type EdgeFetchStatusResult,
+  GithubAdapterError,
+  type GithubFetchStatusResult,
   PlayAdapterError,
   type PlayFetchStatusResult,
+  resolveGithubTagName,
 } from "../adapters/index.js";
 import { buildChromeBrowserFallback } from "../config/browser-fallback.js";
 import {
@@ -23,6 +27,7 @@ import {
   resolveChromeCredentials,
   resolveEdgeCredentials,
   resolveFirefoxCredentials,
+  resolveGithubCredentials,
   resolvePlayCredentials,
   type ValidatedEnv,
 } from "../config/env.js";
@@ -32,6 +37,7 @@ import type {
   ChromeStoreConfig,
   EdgeStoreConfig,
   FirefoxStoreConfig,
+  GithubReleasesStoreConfig,
   PlayStoreConfig,
 } from "../config/schema.js";
 import {
@@ -62,6 +68,9 @@ export interface RunStatusOptions {
   readonly playApiBaseUrl?: string;
   readonly playOauthTokenUrl?: string;
   readonly ascApiBaseUrl?: string;
+  readonly githubApiBaseUrl?: string;
+  readonly tag?: string;
+  readonly versionName?: string;
 }
 
 export interface StoreStatusSuccess {
@@ -74,7 +83,8 @@ export interface StoreStatusSuccess {
     | EdgeFetchStatusResult
     | AmoFetchStatusResult
     | PlayFetchStatusResult
-    | AscFetchStatusResult;
+    | AscFetchStatusResult
+    | GithubFetchStatusResult;
 }
 
 export interface StoreStatusFailure {
@@ -501,6 +511,89 @@ async function fetchAppleStatus(params: {
   }
 }
 
+async function fetchGithubStatus(params: {
+  readonly storeConfig: GithubReleasesStoreConfig;
+  readonly env: ValidatedEnv;
+  readonly options: RunStatusOptions;
+}): Promise<StoreStatusOutcome> {
+  const resolved = resolveGithubCredentials(params.env, params.storeConfig);
+  if (!resolved.ok) {
+    return {
+      ok: false,
+      store: "github",
+      stage: "config",
+      status: "FAILED",
+      actionRequired: resolved.actionRequired,
+      errorCode: resolved.errorCode,
+      nextStep: resolved.nextStep,
+      details: {
+        missingKeys: resolved.missingKeys,
+      },
+    };
+  }
+
+  try {
+    const client = createGithubReleasesClient({
+      credentials: resolved,
+      ...(params.options.githubApiBaseUrl !== undefined
+        ? { apiBaseUrl: params.options.githubApiBaseUrl }
+        : {}),
+      ...(params.options.fetchImpl !== undefined ? { fetchImpl: params.options.fetchImpl } : {}),
+      ...(params.options.sleep !== undefined ? { sleep: params.options.sleep } : {}),
+      ...(params.options.httpTimeoutMs !== undefined
+        ? { timeoutMs: params.options.httpTimeoutMs }
+        : {}),
+    });
+
+    const tagName =
+      params.options.tag ??
+      (params.options.versionName !== undefined
+        ? resolveGithubTagName(params.storeConfig.tagPattern, params.options.versionName)
+        : undefined);
+
+    const result = await client.fetchStatus({
+      ...(tagName !== undefined ? { tagName } : {}),
+    });
+    return {
+      ok: true,
+      store: "github",
+      stage: "status",
+      status: result.status,
+      result,
+    };
+  } catch (error) {
+    if (error instanceof GithubAdapterError) {
+      return {
+        ok: false,
+        store: "github",
+        stage: error.stage,
+        status: "FAILED",
+        actionRequired: error.actionRequired,
+        errorCode: error.code,
+        nextStep: error.nextStep,
+        ...(error.httpStatus !== undefined ? { statusCode: error.httpStatus } : {}),
+        details: {
+          message: error.message,
+          ...error.details,
+        },
+      };
+    }
+
+    const message =
+      error instanceof Error ? scrubString(error.message) : "GitHub Releases status check failed.";
+    return {
+      ok: false,
+      store: "github",
+      stage: "status",
+      status: "FAILED",
+      actionRequired: "agent",
+      errorCode: "GITHUB_STATUS_ERROR",
+      nextStep: "Inspect GitHub Releases credentials and retry `agent-fastlane status`.",
+      details: { message },
+    };
+  }
+}
+
 function summarizeStatusSuccess(outcomes: readonly StoreStatusSuccess[]): {
   readonly status: string;
   readonly nextStep: string | null;
@@ -633,6 +726,12 @@ export async function runStatus(options: RunStatusOptions): Promise<CliEnvelope>
     } else if (targetStore === "apple" && config.stores.apple !== undefined) {
       outcome = await fetchAppleStatus({
         storeConfig: config.stores.apple,
+        env: validatedEnv,
+        options,
+      });
+    } else if (targetStore === "github" && config.stores.github !== undefined) {
+      outcome = await fetchGithubStatus({
+        storeConfig: config.stores.github,
         env: validatedEnv,
         options,
       });
