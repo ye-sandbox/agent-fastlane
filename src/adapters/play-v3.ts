@@ -10,6 +10,7 @@ import {
   HttpNetworkError,
   HttpTimeoutError,
 } from "../http/client.js";
+import type { PlayLocaleMetadata } from "../preflight/metadata.js";
 import {
   createServiceAccountJwt,
   GOOGLE_OAUTH_TOKEN_URL,
@@ -23,7 +24,7 @@ export const PLAY_OAUTH_SCOPE = "https://www.googleapis.com/auth/androidpublishe
 export const PLAY_DEFAULT_LOCALE = "en-US";
 export const PLAY_UPLOAD_MIN_TIMEOUT_MS = 30_000;
 
-export type PlayLifecycleStage = "config" | "upload" | "publish" | "status";
+export type PlayLifecycleStage = "config" | "metadata" | "upload" | "publish" | "status";
 
 export type PlayErrorCode =
   | "MISSING_CREDENTIALS"
@@ -100,6 +101,43 @@ const PlayTrackSchema = z
 const PlayTracksListResponseSchema = z
   .object({
     tracks: z.array(PlayTrackSchema).optional(),
+  })
+  .passthrough();
+
+const PlayListingSchema = z
+  .object({
+    language: z.string(),
+    title: z.string().optional(),
+    shortDescription: z.string().optional(),
+    fullDescription: z.string().optional(),
+    video: z.string().optional(),
+  })
+  .passthrough();
+
+const PlayListingsListResponseSchema = z
+  .object({
+    listings: z.array(PlayListingSchema).optional(),
+  })
+  .passthrough();
+
+const PlayImageSchema = z
+  .object({
+    id: z.string().optional(),
+    url: z.string().optional(),
+    sha1: z.string().optional(),
+    sha256: z.string().optional(),
+  })
+  .passthrough();
+
+const PlayImagesListResponseSchema = z
+  .object({
+    images: z.array(PlayImageSchema).optional(),
+  })
+  .passthrough();
+
+const PlayImagesUploadResponseSchema = z
+  .object({
+    image: PlayImageSchema.optional(),
   })
   .passthrough();
 
@@ -235,6 +273,40 @@ export interface PlayPublishOptions {
 
 export interface PlayFetchStatusOptions {
   readonly track?: string;
+}
+
+export interface PlayMetadataImageDiff {
+  readonly uploaded: number;
+  readonly deleted: number;
+  readonly unchanged: number;
+}
+
+export interface PlayMetadataLocaleDiff {
+  readonly locale: string;
+  readonly listingAction: "create" | "update" | "unchanged" | "planned";
+  readonly changedFields: readonly string[];
+  readonly images: Readonly<Record<string, PlayMetadataImageDiff>>;
+}
+
+export interface PlayMetadataSyncOptions {
+  readonly locales: readonly PlayLocaleMetadata[];
+  readonly editId?: string;
+  readonly commit?: boolean;
+  readonly dryRun?: boolean;
+}
+
+export interface PlayMetadataSyncResult {
+  readonly ok: true;
+  readonly dryRun: boolean;
+  readonly stage: "metadata";
+  readonly status: "METADATA_SYNCED" | "DRY_RUN_OK";
+  readonly packageName: string;
+  readonly editId: string | null;
+  readonly committed: boolean;
+  readonly localesUpdated: number;
+  readonly imagesUploaded: number;
+  readonly imagesDeleted: number;
+  readonly diffs: readonly PlayMetadataLocaleDiff[];
 }
 
 const REDACTED = "[REDACTED]";
@@ -813,6 +885,7 @@ export interface PlayV3Client {
   validateAuthReadiness(): void;
   uploadPackage(options: PlayUploadOptions): Promise<PlayUploadResult>;
   publishTrack(options: PlayPublishOptions): Promise<PlayPublishResult>;
+  syncMetadata(options: PlayMetadataSyncOptions): Promise<PlayMetadataSyncResult>;
   fetchStatus(options?: PlayFetchStatusOptions): Promise<PlayFetchStatusResult>;
 }
 
@@ -1288,11 +1361,398 @@ export function createPlayV3Client(clientOptions: PlayClientOptions): PlayV3Clie
     }
   }
 
+  async function syncMetadata(options: PlayMetadataSyncOptions): Promise<PlayMetadataSyncResult> {
+    if (options.dryRun) {
+      validateAuthReadiness();
+      const diffs: PlayMetadataLocaleDiff[] = options.locales.map((loc) => {
+        const changedFields: string[] = [];
+        if (loc.title !== undefined) changedFields.push("title");
+        if (loc.shortDescription !== undefined) changedFields.push("shortDescription");
+        if (loc.fullDescription !== undefined) changedFields.push("fullDescription");
+        if (loc.video !== undefined) changedFields.push("video");
+        const images: Record<string, PlayMetadataImageDiff> = {};
+        for (const [imageType, assets] of Object.entries(loc.images)) {
+          images[imageType] = {
+            uploaded: assets.length,
+            deleted: 0,
+            unchanged: 0,
+          };
+        }
+        return {
+          locale: loc.locale,
+          listingAction: "planned",
+          changedFields,
+          images,
+        };
+      });
+
+      const imagesUploaded = diffs.reduce(
+        (acc, diff) =>
+          acc + Object.values(diff.images).reduce((sum, item) => sum + item.uploaded, 0),
+        0,
+      );
+
+      return {
+        ok: true,
+        dryRun: true,
+        stage: "metadata",
+        status: "DRY_RUN_OK",
+        packageName: credentials.packageName,
+        editId: options.editId ?? null,
+        committed: false,
+        localesUpdated: diffs.filter((d) => d.changedFields.length > 0).length,
+        imagesUploaded,
+        imagesDeleted: 0,
+        diffs,
+      };
+    }
+
+    const token = await getAccessToken();
+    const knownSecrets = [credentials.serviceAccountJson, token.accessToken];
+    const ownsEdit = options.editId === undefined;
+    const editId = options.editId ?? (await createEdit(token.accessToken, "metadata"));
+    const shouldCommit = options.commit ?? ownsEdit;
+    const encodedEdit = encodeURIComponent(editId);
+
+    let committed = false;
+    try {
+      const listingsUrl = `${apiBaseUrl}/androidpublisher/v3/applications/${encodedPkg}/edits/${encodedEdit}/listings`;
+      let listingsRes: Response;
+      try {
+        listingsRes = await fetchWithRetry(listingsUrl, {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${token.accessToken}`,
+            Accept: "application/json",
+          },
+          ...(clientOptions.timeoutMs !== undefined ? { timeoutMs: clientOptions.timeoutMs } : {}),
+          ...(clientOptions.fetchImpl !== undefined ? { fetchImpl: clientOptions.fetchImpl } : {}),
+          sleep,
+        });
+      } catch (error) {
+        throw wrapPlayTransportError(error, "metadata", knownSecrets);
+      }
+
+      const listingsRead = await safeReadJsonOrText(listingsRes, knownSecrets);
+      if (!listingsRes.ok) {
+        throw mapPlayHttpError({
+          status: listingsRes.status,
+          stage: "metadata",
+          parsedBody: listingsRead.parsed,
+          textSnippet: listingsRead.textSnippet,
+          knownSecrets,
+        });
+      }
+
+      const parsedListings = PlayListingsListResponseSchema.safeParse(listingsRead.parsed);
+      if (!parsedListings.success) {
+        throw new PlayAdapterError({
+          code: "PLAY_API_ERROR",
+          stage: "metadata",
+          actionRequired: "agent",
+          statusCode: listingsRes.status,
+          message: "Google Play edits.listings.list returned an unexpected response payload.",
+          nextStep: "Inspect Google Play API response format and retry.",
+          knownSecrets,
+        });
+      }
+
+      const remoteListings = new Map(
+        (parsedListings.data.listings ?? []).map((item) => [item.language, item]),
+      );
+
+      const diffs: PlayMetadataLocaleDiff[] = [];
+      let localesUpdated = 0;
+      let totalImagesUploaded = 0;
+      let totalImagesDeleted = 0;
+
+      for (const localeMeta of options.locales) {
+        const remote = remoteListings.get(localeMeta.locale);
+        const changedFields: string[] = [];
+        const payload: Record<string, string> = {
+          language: localeMeta.locale,
+        };
+
+        const fieldPairs = [
+          ["title", localeMeta.title, remote?.title],
+          ["shortDescription", localeMeta.shortDescription, remote?.shortDescription],
+          ["fullDescription", localeMeta.fullDescription, remote?.fullDescription],
+          ["video", localeMeta.video, remote?.video],
+        ] as const;
+
+        for (const [key, localVal, remoteVal] of fieldPairs) {
+          if (localVal !== undefined) {
+            payload[key] = localVal;
+            if (localVal !== (remoteVal ?? undefined)) {
+              changedFields.push(key);
+            }
+          } else if (remoteVal !== undefined) {
+            payload[key] = remoteVal;
+          }
+        }
+
+        let listingAction: PlayMetadataLocaleDiff["listingAction"] = "unchanged";
+        if (changedFields.length > 0) {
+          listingAction = remote === undefined ? "create" : "update";
+          const putListingUrl = `${apiBaseUrl}/androidpublisher/v3/applications/${encodedPkg}/edits/${encodedEdit}/listings/${encodeURIComponent(localeMeta.locale)}`;
+          let putRes: Response;
+          try {
+            putRes = await fetchWithRetry(putListingUrl, {
+              method: "PUT",
+              headers: {
+                Authorization: `Bearer ${token.accessToken}`,
+                "Content-Type": "application/json",
+                Accept: "application/json",
+              },
+              body: JSON.stringify(payload),
+              ...(clientOptions.timeoutMs !== undefined
+                ? { timeoutMs: clientOptions.timeoutMs }
+                : {}),
+              ...(clientOptions.fetchImpl !== undefined
+                ? { fetchImpl: clientOptions.fetchImpl }
+                : {}),
+              sleep,
+            });
+          } catch (error) {
+            throw wrapPlayTransportError(error, "metadata", knownSecrets);
+          }
+
+          const putRead = await safeReadJsonOrText(putRes, knownSecrets);
+          if (!putRes.ok) {
+            throw mapPlayHttpError({
+              status: putRes.status,
+              stage: "metadata",
+              parsedBody: putRead.parsed,
+              textSnippet: putRead.textSnippet,
+              knownSecrets,
+            });
+          }
+          localesUpdated += 1;
+        }
+
+        const imageDiffs: Record<string, PlayMetadataImageDiff> = {};
+        for (const [imageType, localAssets] of Object.entries(localeMeta.images)) {
+          const imagesUrl = `${apiBaseUrl}/androidpublisher/v3/applications/${encodedPkg}/edits/${encodedEdit}/listings/${encodeURIComponent(localeMeta.locale)}/${encodeURIComponent(imageType)}`;
+          let listImgRes: Response;
+          try {
+            listImgRes = await fetchWithRetry(imagesUrl, {
+              method: "GET",
+              headers: {
+                Authorization: `Bearer ${token.accessToken}`,
+                Accept: "application/json",
+              },
+              ...(clientOptions.timeoutMs !== undefined
+                ? { timeoutMs: clientOptions.timeoutMs }
+                : {}),
+              ...(clientOptions.fetchImpl !== undefined
+                ? { fetchImpl: clientOptions.fetchImpl }
+                : {}),
+              sleep,
+            });
+          } catch (error) {
+            throw wrapPlayTransportError(error, "metadata", knownSecrets);
+          }
+
+          const listImgRead = await safeReadJsonOrText(listImgRes, knownSecrets);
+          if (!listImgRes.ok) {
+            throw mapPlayHttpError({
+              status: listImgRes.status,
+              stage: "metadata",
+              parsedBody: listImgRead.parsed,
+              textSnippet: listImgRead.textSnippet,
+              knownSecrets,
+            });
+          }
+
+          const parsedImages = PlayImagesListResponseSchema.safeParse(listImgRead.parsed);
+          if (!parsedImages.success) {
+            throw new PlayAdapterError({
+              code: "PLAY_API_ERROR",
+              stage: "metadata",
+              actionRequired: "agent",
+              statusCode: listImgRes.status,
+              message: "Google Play edits.images.list returned an unexpected response payload.",
+              nextStep: "Inspect Google Play API response format and retry.",
+              knownSecrets,
+            });
+          }
+
+          const remoteImages = parsedImages.data.images ?? [];
+          const localHashes = new Set(localAssets.map((a) => a.info.sha256));
+          const remoteHashes = new Set(
+            remoteImages.map((img) => img.sha256).filter((h): h is string => h !== undefined),
+          );
+
+          let deleted = 0;
+          let uploaded = 0;
+          let unchanged = 0;
+
+          const staleImages = remoteImages.filter(
+            (img) =>
+              img.id !== undefined && (img.sha256 === undefined || !localHashes.has(img.sha256)),
+          );
+          for (const stale of staleImages) {
+            if (stale.id === undefined) continue;
+            const deleteUrl = `${imagesUrl}/${encodeURIComponent(stale.id)}`;
+            let delRes: Response;
+            try {
+              delRes = await fetchWithRetry(deleteUrl, {
+                method: "DELETE",
+                headers: {
+                  Authorization: `Bearer ${token.accessToken}`,
+                },
+                ...(clientOptions.timeoutMs !== undefined
+                  ? { timeoutMs: clientOptions.timeoutMs }
+                  : {}),
+                ...(clientOptions.fetchImpl !== undefined
+                  ? { fetchImpl: clientOptions.fetchImpl }
+                  : {}),
+                sleep,
+              });
+            } catch (error) {
+              throw wrapPlayTransportError(error, "metadata", knownSecrets);
+            }
+            const delRead = await safeReadJsonOrText(delRes, knownSecrets);
+            if (!delRes.ok) {
+              throw mapPlayHttpError({
+                status: delRes.status,
+                stage: "metadata",
+                parsedBody: delRead.parsed,
+                textSnippet: delRead.textSnippet,
+                knownSecrets,
+              });
+            }
+            deleted += 1;
+            totalImagesDeleted += 1;
+          }
+
+          for (const asset of localAssets) {
+            if (remoteHashes.has(asset.info.sha256)) {
+              unchanged += 1;
+              continue;
+            }
+            const uploadUrl = `${apiBaseUrl}/upload/androidpublisher/v3/applications/${encodedPkg}/edits/${encodedEdit}/listings/${encodeURIComponent(localeMeta.locale)}/${encodeURIComponent(imageType)}?uploadType=media`;
+            const bytes = readFileSync(asset.filePath);
+            const uploadTimeoutMs = Math.max(
+              clientOptions.timeoutMs ?? PLAY_UPLOAD_MIN_TIMEOUT_MS,
+              PLAY_UPLOAD_MIN_TIMEOUT_MS,
+            );
+            let upRes: Response;
+            try {
+              upRes = await fetchWithRetry(uploadUrl, {
+                method: "POST",
+                headers: {
+                  Authorization: `Bearer ${token.accessToken}`,
+                  "Content-Type": asset.info.contentType,
+                  Accept: "application/json",
+                },
+                body: new Uint8Array(bytes),
+                timeoutMs: uploadTimeoutMs,
+                ...(clientOptions.fetchImpl !== undefined
+                  ? { fetchImpl: clientOptions.fetchImpl }
+                  : {}),
+                sleep,
+              });
+            } catch (error) {
+              throw wrapPlayTransportError(error, "metadata", knownSecrets);
+            }
+            const upRead = await safeReadJsonOrText(upRes, knownSecrets);
+            if (!upRes.ok) {
+              throw mapPlayHttpError({
+                status: upRes.status,
+                stage: "metadata",
+                parsedBody: upRead.parsed,
+                textSnippet: upRead.textSnippet,
+                knownSecrets,
+              });
+            }
+            const parsedUp = PlayImagesUploadResponseSchema.safeParse(upRead.parsed);
+            if (!parsedUp.success) {
+              throw new PlayAdapterError({
+                code: "PLAY_API_ERROR",
+                stage: "metadata",
+                actionRequired: "agent",
+                statusCode: upRes.status,
+                message: "Google Play edits.images.upload returned an unexpected response payload.",
+                nextStep: "Inspect Google Play API response format and retry.",
+                knownSecrets,
+              });
+            }
+            uploaded += 1;
+            totalImagesUploaded += 1;
+          }
+
+          imageDiffs[imageType] = { uploaded, deleted, unchanged };
+        }
+
+        diffs.push({
+          locale: localeMeta.locale,
+          listingAction,
+          changedFields,
+          images: imageDiffs,
+        });
+      }
+
+      if (shouldCommit) {
+        const commitUrl = `${apiBaseUrl}/androidpublisher/v3/applications/${encodedPkg}/edits/${encodedEdit}:commit`;
+        let commitRes: Response;
+        try {
+          commitRes = await fetchWithRetry(commitUrl, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${token.accessToken}`,
+              Accept: "application/json",
+            },
+            ...(clientOptions.timeoutMs !== undefined
+              ? { timeoutMs: clientOptions.timeoutMs }
+              : {}),
+            ...(clientOptions.fetchImpl !== undefined
+              ? { fetchImpl: clientOptions.fetchImpl }
+              : {}),
+            sleep,
+          });
+        } catch (error) {
+          throw wrapPlayTransportError(error, "metadata", knownSecrets);
+        }
+        const commitRead = await safeReadJsonOrText(commitRes, knownSecrets);
+        if (!commitRes.ok) {
+          throw mapPlayHttpError({
+            status: commitRes.status,
+            stage: "metadata",
+            parsedBody: commitRead.parsed,
+            textSnippet: commitRead.textSnippet,
+            knownSecrets,
+          });
+        }
+        committed = true;
+      }
+
+      return {
+        ok: true,
+        dryRun: false,
+        stage: "metadata",
+        status: "METADATA_SYNCED",
+        packageName: credentials.packageName,
+        editId,
+        committed,
+        localesUpdated,
+        imagesUploaded: totalImagesUploaded,
+        imagesDeleted: totalImagesDeleted,
+        diffs,
+      };
+    } finally {
+      if (ownsEdit && !committed) {
+        await deleteEditBestEffort(token.accessToken, editId);
+      }
+    }
+  }
+
   return {
     getAccessToken,
     validateAuthReadiness,
     uploadPackage,
     publishTrack,
+    syncMetadata,
     fetchStatus,
   };
 }

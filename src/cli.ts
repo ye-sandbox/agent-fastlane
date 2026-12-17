@@ -22,6 +22,7 @@ import {
   TargetStoreSchema,
 } from "./envelope.js";
 import { runInit } from "./init/run.js";
+import { runMetadata } from "./metadata/run.js";
 import { runPreflight } from "./preflight/run.js";
 import { runSkill } from "./skill/run.js";
 import { runStatus } from "./status/run.js";
@@ -37,6 +38,7 @@ export interface ParsedCommandOptions {
   readonly json: boolean;
   readonly dryRun: boolean;
   readonly publish: boolean;
+  readonly syncMetadata: boolean;
   readonly force: boolean;
   readonly store: StoreScope;
   readonly configPath: string | undefined;
@@ -72,6 +74,7 @@ export type CliParseResult =
 const COMMAND_DEFAULT_STAGE: Record<CliCommand, LifecycleStage> = {
   init: "config",
   preflight: "preflight",
+  metadata: "metadata",
   deploy: "upload",
   status: "status",
   skill: "skill",
@@ -90,6 +93,7 @@ export function renderHelpText(version: string): string {
     "Commands:",
     "  init       Detect project layout and generate agent-fastlane.config.json",
     "  preflight  Run quality gates, manifest/mobile artifact audit, source archive check, and privacy URL probe",
+    "  metadata   Validate and sync per-locale store metadata & screenshots (play, apple)",
     "  deploy     Upload or publish packages to Chrome Web Store, Firefox AMO, Google Play, and/or Apple App Store",
     "  status     Check review and publication status across configured stores",
     "  skill      Inspect or symlink the bundled agent-fastlane SKILL.md (path | show | install)",
@@ -101,6 +105,7 @@ export function renderHelpText(version: string): string {
     "  --config <path>               Path to agent-fastlane.config.json",
     "  --dry-run                     Validate and preview without writing or publishing side effects",
     "  --publish                     Explicitly submit uploaded packages for store publication",
+    "  --sync-metadata               Sync per-locale store metadata & screenshots during deploy",
     "  --force                       Overwrite existing agent-fastlane.config.json during init",
     "  --channel <listed|unlisted>   Override Firefox AMO distribution channel",
     "  --track <name>                Override Google Play track (internal, alpha, beta, production, or custom)",
@@ -165,6 +170,7 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
         version: { type: "boolean", short: "v", default: false },
         "dry-run": { type: "boolean", default: false },
         publish: { type: "boolean", default: false },
+        "sync-metadata": { type: "boolean", default: false },
         force: { type: "boolean", default: false },
         config: { type: "string" },
         stores: { type: "string" },
@@ -211,12 +217,16 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
       json,
       command: "init",
       errorCode: "UNKNOWN_COMMAND",
-      message: `Unknown command "${rawCommand ?? ""}". Expected one of: init, preflight, deploy, status, skill, browser.`,
-      nextStep: "Invoke one of: init, preflight, deploy, status, skill, browser (or pass --help).",
+      message: `Unknown command "${rawCommand ?? ""}". Expected one of: init, preflight, metadata, deploy, status, skill, browser.`,
+      nextStep:
+        "Invoke one of: init, preflight, metadata, deploy, status, skill, browser (or pass --help).",
     };
   }
 
-  const supportsSubcommand = commandResult.data === "skill" || commandResult.data === "browser";
+  const supportsSubcommand =
+    commandResult.data === "skill" ||
+    commandResult.data === "browser" ||
+    commandResult.data === "metadata";
   const maxPositionals = supportsSubcommand ? 2 : 1;
   if (parsed.positionals.length > maxPositionals) {
     return {
@@ -379,6 +389,7 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
       json,
       dryRun: Boolean(parsed.values["dry-run"]),
       publish: Boolean(parsed.values.publish),
+      syncMetadata: Boolean(parsed.values["sync-metadata"]),
       force: Boolean(parsed.values.force),
       store,
       configPath: typeof parsed.values.config === "string" ? parsed.values.config : undefined,
@@ -471,7 +482,7 @@ export async function runCli(
         `${JSON.stringify({
           ok: true,
           version,
-          commands: ["init", "preflight", "deploy", "status", "skill", "browser"],
+          commands: ["init", "preflight", "metadata", "deploy", "status", "skill", "browser"],
         })}\n`,
       );
     } else {
@@ -523,12 +534,26 @@ export async function runCli(
     return envelope.ok ? 0 : 1;
   }
 
+  if (options.command === "metadata") {
+    const envelope = await runMetadata({
+      cwd,
+      ...(options.subcommand !== undefined ? { subcommand: options.subcommand } : {}),
+      store: options.store,
+      dryRun: options.dryRun,
+      ...(options.configPath !== undefined ? { configPath: options.configPath } : {}),
+      ...(options.versionName !== undefined ? { versionName: options.versionName } : {}),
+    });
+    emitEnvelope(envelope, options.json, io);
+    return envelope.ok ? 0 : 1;
+  }
+
   if (options.command === "deploy") {
     const envelope = await runDeploy({
       cwd,
       store: options.store,
       dryRun: options.dryRun,
       publish: options.publish,
+      ...(options.syncMetadata ? { syncMetadata: true } : {}),
       ...(options.configPath !== undefined ? { configPath: options.configPath } : {}),
       ...(options.releaseNotes !== undefined ? { releaseNotes: options.releaseNotes } : {}),
       ...(options.approvalNotes !== undefined ? { approvalNotes: options.approvalNotes } : {}),

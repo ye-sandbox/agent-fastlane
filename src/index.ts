@@ -34,6 +34,10 @@ export {
   type AscFetchStatusResult,
   type AscJwtResult,
   type AscLifecycleStage,
+  type AscMetadataLocaleDiff,
+  type AscMetadataScreenshotDiff,
+  type AscMetadataSyncOptions,
+  type AscMetadataSyncResult,
   type AscPublishOptions,
   type AscPublishRequestPreview,
   type AscPublishResult,
@@ -107,6 +111,10 @@ export {
   type PlayFetchStatusResult,
   type PlayLifecycleStage,
   type PlayLocalizedNote,
+  type PlayMetadataImageDiff,
+  type PlayMetadataLocaleDiff,
+  type PlayMetadataSyncOptions,
+  type PlayMetadataSyncResult,
   type PlayPublishOptions,
   type PlayPublishRequestPreview,
   type PlayPublishResult,
@@ -251,6 +259,13 @@ export {
   type RunInitOptions,
   runInit,
 } from "./init/index.js";
+export {
+  type RunMetadataOptions,
+  runMetadata,
+  type StoreMetadataSyncFailure,
+  type StoreMetadataSyncOutcome,
+  type StoreMetadataSyncSuccess,
+} from "./metadata/index.js";
 export {
   auditFirefoxSourceArchive,
   auditManifests,

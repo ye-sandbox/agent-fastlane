@@ -4,6 +4,7 @@ import {
   type AmoUploadResult,
   type AmoVersionResult,
   AscAdapterError,
+  type AscMetadataSyncResult,
   type AscPublishResult,
   type AscUploadResult,
   CwsAdapterError,
@@ -14,6 +15,7 @@ import {
   createCwsV2Client,
   createPlayV3Client,
   PlayAdapterError,
+  type PlayMetadataSyncResult,
   type PlayPublishResult,
   type PlayUploadResult,
 } from "../adapters/index.js";
@@ -46,6 +48,11 @@ import {
 import type { FetchLike } from "../http/client.js";
 import type { CommandRunner } from "../preflight/gates.js";
 import { resolveTargetStores, type TargetStore } from "../preflight/manifest.js";
+import {
+  type AppleLocaleMetadata,
+  auditMetadata,
+  type PlayLocaleMetadata,
+} from "../preflight/metadata.js";
 import { runPreflight } from "../preflight/run.js";
 
 export interface RunDeployOptions {
@@ -53,6 +60,7 @@ export interface RunDeployOptions {
   readonly store: StoreScope;
   readonly dryRun: boolean;
   readonly publish: boolean;
+  readonly syncMetadata?: boolean;
   readonly configPath?: string;
   readonly dotenvPath?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
@@ -86,6 +94,7 @@ export interface StoreDeploySuccess {
   readonly stage: "upload" | "publish";
   readonly status: string;
   readonly upload: CwsUploadResult | AmoUploadResult | PlayUploadResult | AscUploadResult;
+  readonly metadata?: PlayMetadataSyncResult | AscMetadataSyncResult;
   readonly publish?: CwsPublishResult | AmoVersionResult | PlayPublishResult | AscPublishResult;
 }
 
@@ -426,6 +435,7 @@ async function deployPlayStore(params: {
   readonly storeConfig: PlayStoreConfig;
   readonly env: ValidatedEnv;
   readonly options: RunDeployOptions;
+  readonly playLocales?: readonly PlayLocaleMetadata[];
 }): Promise<StoreDeployOutcome> {
   const resolved = resolvePlayCredentials(params.env, params.storeConfig);
   if (!resolved.ok) {
@@ -483,14 +493,24 @@ async function deployPlayStore(params: {
       };
     }
 
+    const hasMetadata = params.playLocales !== undefined && params.playLocales.length > 0;
     const track = params.options.track ?? params.storeConfig.track;
     const uploadResult = await client.uploadPackage({
       artifactPath: resolvedArtifact.path,
       artifactType: params.storeConfig.artifactType,
       track,
-      commitDraft: !params.options.publish,
+      commitDraft: !params.options.publish && !hasMetadata,
       dryRun: params.options.dryRun,
     });
+
+    const metadataResult = hasMetadata
+      ? await client.syncMetadata({
+          locales: params.playLocales,
+          ...(uploadResult.editId !== null ? { editId: uploadResult.editId } : {}),
+          commit: !params.options.publish,
+          dryRun: params.options.dryRun,
+        })
+      : undefined;
 
     if (!params.options.publish) {
       return {
@@ -499,6 +519,7 @@ async function deployPlayStore(params: {
         stage: "upload",
         status: uploadResult.status,
         upload: uploadResult,
+        ...(metadataResult !== undefined ? { metadata: metadataResult } : {}),
       };
     }
 
@@ -529,6 +550,7 @@ async function deployPlayStore(params: {
       stage: "publish",
       status: publishResult.status,
       upload: uploadResult,
+      ...(metadataResult !== undefined ? { metadata: metadataResult } : {}),
       publish: publishResult,
     };
   } catch (error) {
@@ -569,6 +591,7 @@ async function deployAppleStore(params: {
   readonly storeConfig: AppleStoreConfig;
   readonly env: ValidatedEnv;
   readonly options: RunDeployOptions;
+  readonly appleLocales?: readonly AppleLocaleMetadata[];
 }): Promise<StoreDeployOutcome> {
   const resolved = resolveAppleCredentials(params.env, params.storeConfig);
   if (!resolved.ok) {
@@ -641,6 +664,17 @@ async function deployAppleStore(params: {
         : {}),
     });
 
+    const hasMetadata = params.appleLocales !== undefined && params.appleLocales.length > 0;
+    const versionString = params.options.versionName ?? uploadResult.versionName;
+    const metadataResult = hasMetadata
+      ? await client.syncMetadata({
+          locales: params.appleLocales,
+          platform: params.storeConfig.platform,
+          ...(versionString !== undefined ? { versionString } : {}),
+          dryRun: params.options.dryRun,
+        })
+      : undefined;
+
     if (!params.options.publish) {
       return {
         ok: true,
@@ -648,6 +682,7 @@ async function deployAppleStore(params: {
         stage: "upload",
         status: uploadResult.status,
         upload: uploadResult,
+        ...(metadataResult !== undefined ? { metadata: metadataResult } : {}),
       };
     }
 
@@ -655,7 +690,7 @@ async function deployAppleStore(params: {
     const publishResult = await client.submitRelease({
       distribution,
       platform: params.storeConfig.platform,
-      versionName: params.options.versionName ?? uploadResult.versionName,
+      versionName: versionString,
       buildNumber: params.options.buildNumber ?? uploadResult.buildNumber,
       locale: params.storeConfig.defaultLocale,
       ...(uploadResult.buildId !== null ? { buildId: uploadResult.buildId } : {}),
@@ -677,6 +712,7 @@ async function deployAppleStore(params: {
       stage: "publish",
       status: publishResult.status,
       upload: uploadResult,
+      ...(metadataResult !== undefined ? { metadata: metadataResult } : {}),
       publish: publishResult,
     };
   } catch (error) {
@@ -868,6 +904,26 @@ export async function runDeploy(options: RunDeployOptions): Promise<CliEnvelope>
     });
   }
 
+  const metadataAudit = options.syncMetadata
+    ? auditMetadata({ cwd: options.cwd, config, scope: options.store })
+    : null;
+
+  if (metadataAudit !== null && !metadataAudit.checked) {
+    return buildDeployFailureEnvelope({
+      store: options.store,
+      stage: "config",
+      actionRequired: "agent",
+      errorCode: "METADATA_NOT_CONFIGURED",
+      nextStep:
+        "Set stores.play.metadataDir and/or stores.apple.metadataDir in agent-fastlane.config.json, or omit --sync-metadata.",
+      details: {
+        dryRun: options.dryRun,
+        publish: options.publish,
+        configPath,
+      },
+    });
+  }
+
   const storeOutcomes: Record<string, StoreDeployOutcome> = {};
   const successes: StoreDeploySuccess[] = [];
   const failures: StoreDeployFailure[] = [];
@@ -894,6 +950,9 @@ export async function runDeploy(options: RunDeployOptions): Promise<CliEnvelope>
         storeConfig: config.stores.play,
         env: validatedEnv,
         options,
+        ...(metadataAudit !== null && metadataAudit.playLocales.length > 0
+          ? { playLocales: metadataAudit.playLocales }
+          : {}),
       });
     } else if (targetStore === "apple" && config.stores.apple !== undefined) {
       outcome = await deployAppleStore({
@@ -901,6 +960,9 @@ export async function runDeploy(options: RunDeployOptions): Promise<CliEnvelope>
         storeConfig: config.stores.apple,
         env: validatedEnv,
         options,
+        ...(metadataAudit !== null && metadataAudit.appleLocales.length > 0
+          ? { appleLocales: metadataAudit.appleLocales }
+          : {}),
       });
     } else {
       continue;

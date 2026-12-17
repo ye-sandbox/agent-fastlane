@@ -5,6 +5,7 @@ export const CliCommandSchema = z.enum([
   "preflight",
   "deploy",
   "status",
+  "metadata",
   "skill",
   "browser",
 ]);
@@ -43,6 +44,7 @@ export type StoreScope = z.infer<typeof StoreScopeSchema>;
 export const LifecycleStageSchema = z.enum([
   "config",
   "preflight",
+  "metadata",
   "upload",
   "publish",
   "status",

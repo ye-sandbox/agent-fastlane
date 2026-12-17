@@ -12,6 +12,7 @@ import {
 import type { FetchLike } from "../http/client.js";
 import { type CommandRunner, type QualityGatesSummary, runQualityGates } from "./gates.js";
 import { auditManifests, type ManifestAuditSummary, resolveTargetStores } from "./manifest.js";
+import { auditMetadata, type MetadataAuditSummary } from "./metadata.js";
 import { auditMobileArtifacts, type MobileAuditSummary } from "./mobile.js";
 import { checkPrivacyPolicyUrl, type PrivacyUrlCheckResult } from "./privacy.js";
 import { auditSigningAndCredentials, type SigningAuditResult } from "./signing.js";
@@ -55,10 +56,16 @@ function buildFailureEnvelope(params: {
 function collectWarnings(
   manifestAudit: ManifestAuditSummary,
   mobileAudit: MobileAuditSummary,
+  metadataAudit: MetadataAuditSummary,
   signingAudit: SigningAuditResult,
   privacyResult: PrivacyUrlCheckResult,
 ): string[] {
-  const warnings = [...manifestAudit.warnings, ...mobileAudit.warnings, ...signingAudit.warnings];
+  const warnings = [
+    ...manifestAudit.warnings,
+    ...mobileAudit.warnings,
+    ...metadataAudit.warnings,
+    ...signingAudit.warnings,
+  ];
   if (privacyResult.warning !== null) {
     warnings.push(privacyResult.warning);
   }
@@ -168,6 +175,12 @@ export async function runPreflight(options: RunPreflightOptions): Promise<CliEnv
     scope: options.store,
   });
 
+  const metadataAudit = auditMetadata({
+    cwd: options.cwd,
+    config,
+    scope: options.store,
+  });
+
   const signingAudit = auditSigningAndCredentials({
     cwd: options.cwd,
     env: validatedEnv,
@@ -193,7 +206,13 @@ export async function runPreflight(options: RunPreflightOptions): Promise<CliEnv
     ...(options.sleep !== undefined ? { sleep: options.sleep } : {}),
   });
 
-  const warnings = collectWarnings(manifestAudit, mobileAudit, signingAudit, privacyPolicy);
+  const warnings = collectWarnings(
+    manifestAudit,
+    mobileAudit,
+    metadataAudit,
+    signingAudit,
+    privacyPolicy,
+  );
   const details: Record<string, unknown> = {
     dryRun: options.dryRun,
     configPath,
@@ -202,6 +221,7 @@ export async function runPreflight(options: RunPreflightOptions): Promise<CliEnv
     qualityGates,
     manifests: manifestAudit.stores,
     mobileArtifacts: mobileAudit.checked ? mobileAudit.stores : null,
+    metadata: metadataAudit.checked ? metadataAudit.stores : null,
     signingHygiene: signingAudit,
     sourceArchive,
     privacyPolicy,
@@ -238,6 +258,19 @@ export async function runPreflight(options: RunPreflightOptions): Promise<CliEnv
       nextStep:
         mobileAudit.nextStep ??
         "Resolve mobile artifact errors reported in details.mobileArtifacts.",
+      details,
+    });
+  }
+
+  if (!metadataAudit.ok && metadataAudit.errorCode !== null) {
+    return buildFailureEnvelope({
+      store: options.store,
+      stage: "preflight",
+      actionRequired: "agent",
+      errorCode: metadataAudit.errorCode,
+      nextStep:
+        metadataAudit.nextStep ??
+        "Resolve metadata validation errors reported in details.metadata.",
       details,
     });
   }

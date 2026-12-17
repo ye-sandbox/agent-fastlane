@@ -15,6 +15,7 @@ import {
   HttpNetworkError,
   HttpTimeoutError,
 } from "../http/client.js";
+import type { AppleLocaleMetadata } from "../preflight/metadata.js";
 import { scrubKnownSecrets } from "./cws-v2.js";
 
 export const ASC_API_BASE_URL = "https://api.appstoreconnect.apple.com";
@@ -23,7 +24,7 @@ export const ASC_DEFAULT_LOCALE = "en-US";
 export const DEFAULT_ASC_POLL_INTERVAL_MS = 2_000;
 export const DEFAULT_ASC_MAX_POLL_ATTEMPTS = 15;
 
-export type AscLifecycleStage = "config" | "upload" | "publish" | "status";
+export type AscLifecycleStage = "config" | "metadata" | "upload" | "publish" | "status";
 
 export type AscErrorCode =
   | "MISSING_CREDENTIALS"
@@ -239,6 +240,27 @@ const AscSimpleListResponseSchema = z
   })
   .passthrough();
 
+const AscAppScreenshotResponseSchema = z
+  .object({
+    data: z
+      .object({
+        id: z.string().min(1),
+        type: z.string().optional(),
+        attributes: z
+          .object({
+            fileName: z.string().optional(),
+            fileSize: z.number().optional(),
+            sourceFileChecksum: z.string().nullable().optional(),
+            uploaded: z.boolean().optional(),
+            uploadOperations: z.array(AscUploadOperationSchema).optional(),
+          })
+          .passthrough()
+          .optional(),
+      })
+      .passthrough(),
+  })
+  .passthrough();
+
 const AscSingleDataOptionalResponseSchema = z
   .object({
     data: z
@@ -387,6 +409,41 @@ export interface AscPublishOptions {
 
 export interface AscFetchStatusOptions {
   readonly platform?: ApplePlatform;
+}
+
+export interface AscMetadataScreenshotDiff {
+  readonly uploaded: number;
+  readonly deleted: number;
+  readonly unchanged: number;
+}
+
+export interface AscMetadataLocaleDiff {
+  readonly locale: string;
+  readonly appInfoAction: "create" | "update" | "unchanged" | "planned";
+  readonly versionAction: "create" | "update" | "unchanged" | "planned";
+  readonly changedFields: readonly string[];
+  readonly screenshots: Readonly<Record<string, AscMetadataScreenshotDiff>>;
+}
+
+export interface AscMetadataSyncOptions {
+  readonly locales: readonly AppleLocaleMetadata[];
+  readonly platform?: ApplePlatform;
+  readonly versionString?: string;
+  readonly dryRun?: boolean;
+}
+
+export interface AscMetadataSyncResult {
+  readonly ok: true;
+  readonly dryRun: boolean;
+  readonly stage: "metadata";
+  readonly status: "METADATA_SYNCED" | "DRY_RUN_OK";
+  readonly appId: string | null;
+  readonly appStoreVersionId: string | null;
+  readonly appInfoId: string | null;
+  readonly localesUpdated: number;
+  readonly screenshotsUploaded: number;
+  readonly screenshotsDeleted: number;
+  readonly diffs: readonly AscMetadataLocaleDiff[];
 }
 
 const REDACTED = "[REDACTED]";
@@ -968,6 +1025,7 @@ export interface AscV1Client {
   resolveAppId(): Promise<string>;
   uploadBuild(options: AscUploadOptions): Promise<AscUploadResult>;
   submitRelease(options: AscPublishOptions): Promise<AscPublishResult>;
+  syncMetadata(options: AscMetadataSyncOptions): Promise<AscMetadataSyncResult>;
   fetchStatus(options?: AscFetchStatusOptions): Promise<AscFetchStatusResult>;
 }
 
@@ -1011,7 +1069,7 @@ export function createAscV1Client(clientOptions: AscClientOptions): AscV1Client 
   }
 
   async function ascRequest(params: {
-    readonly method: "GET" | "POST" | "PATCH";
+    readonly method: "GET" | "POST" | "PATCH" | "DELETE";
     readonly path: string;
     readonly stage: AscLifecycleStage;
     readonly body?: unknown;
@@ -1284,45 +1342,13 @@ export function createAscV1Client(clientOptions: AscClientOptions): AscV1Client 
     }
     const buildUploadFileId = parsedFile.data.data.id;
     const uploadOperations = parsedFile.data.data.attributes?.uploadOperations ?? [];
-
-    let chunksUploaded = 0;
-    for (const op of uploadOperations) {
-      const end = Math.min(bytes.byteLength, op.offset + op.length);
-      const chunk = bytes.subarray(op.offset, end);
-      const opHeaders: Record<string, string> = {};
-      for (const h of op.requestHeaders ?? []) {
-        opHeaders[h.name] = h.value;
-      }
-
-      let chunkResponse: Response;
-      try {
-        chunkResponse = await fetchWithRetry(op.url, {
-          method: op.method.toUpperCase(),
-          headers: opHeaders,
-          body: Buffer.from(chunk),
-          timeoutMs: Math.max(clientOptions.timeoutMs ?? 30_000, 30_000),
-          ...(clientOptions.fetchImpl !== undefined ? { fetchImpl: clientOptions.fetchImpl } : {}),
-          sleep,
-        });
-      } catch (error) {
-        throw wrapAscTransportError(error, "upload", [credentials.privateKey]);
-      }
-
-      if (!chunkResponse.ok) {
-        await chunkResponse.body?.cancel().catch(() => undefined);
-        throw new AscAdapterError({
-          code: "UPLOAD_FAILED",
-          stage: "upload",
-          actionRequired: "agent",
-          statusCode: chunkResponse.status,
-          message: `App Store Connect presigned chunk upload failed (HTTP ${chunkResponse.status}).`,
-          nextStep: "Retry the .ipa build upload.",
-          details: { chunkOffset: op.offset, chunkLength: op.length },
-        });
-      }
-      await chunkResponse.body?.cancel().catch(() => undefined);
-      chunksUploaded += 1;
-    }
+    const chunksUploaded = await executeUploadOperations({
+      bytes,
+      uploadOperations,
+      stage: "upload",
+      errorMessagePrefix: "App Store Connect presigned chunk upload failed",
+      nextStep: "Retry the .ipa build upload.",
+    });
 
     await ascRequest({
       method: "PATCH",
@@ -1932,12 +1958,587 @@ export function createAscV1Client(clientOptions: AscClientOptions): AscV1Client 
     };
   }
 
+  async function executeUploadOperations(params: {
+    readonly bytes: Uint8Array;
+    readonly uploadOperations: readonly z.infer<typeof AscUploadOperationSchema>[];
+    readonly stage: AscLifecycleStage;
+    readonly errorMessagePrefix: string;
+    readonly nextStep: string;
+  }): Promise<number> {
+    let chunksUploaded = 0;
+    for (const op of params.uploadOperations) {
+      const end = Math.min(params.bytes.byteLength, op.offset + op.length);
+      const chunk = params.bytes.subarray(op.offset, end);
+      const opHeaders: Record<string, string> = {};
+      for (const h of op.requestHeaders ?? []) {
+        opHeaders[h.name] = h.value;
+      }
+
+      let chunkResponse: Response;
+      try {
+        chunkResponse = await fetchWithRetry(op.url, {
+          method: op.method.toUpperCase(),
+          headers: opHeaders,
+          body: Buffer.from(chunk),
+          timeoutMs: Math.max(clientOptions.timeoutMs ?? 30_000, 30_000),
+          ...(clientOptions.fetchImpl !== undefined ? { fetchImpl: clientOptions.fetchImpl } : {}),
+          sleep,
+        });
+      } catch (error) {
+        throw wrapAscTransportError(error, params.stage, [credentials.privateKey]);
+      }
+
+      if (!chunkResponse.ok) {
+        await chunkResponse.body?.cancel().catch(() => undefined);
+        throw new AscAdapterError({
+          code: "UPLOAD_FAILED",
+          stage: params.stage,
+          actionRequired: "agent",
+          statusCode: chunkResponse.status,
+          message: `${params.errorMessagePrefix} (HTTP ${chunkResponse.status}).`,
+          nextStep: params.nextStep,
+          details: { chunkOffset: op.offset, chunkLength: op.length },
+        });
+      }
+      await chunkResponse.body?.cancel().catch(() => undefined);
+      chunksUploaded += 1;
+    }
+    return chunksUploaded;
+  }
+
+  async function syncMetadata(options: AscMetadataSyncOptions): Promise<AscMetadataSyncResult> {
+    const platform: ApplePlatform = options.platform ?? "IOS";
+    if (options.dryRun) {
+      validateAuthReadiness();
+      const diffs: AscMetadataLocaleDiff[] = options.locales.map((loc) => {
+        const changedFields: string[] = [];
+        const hasInfo =
+          loc.name !== undefined ||
+          loc.subtitle !== undefined ||
+          loc.privacyPolicyUrl !== undefined;
+        const hasVersion =
+          loc.description !== undefined ||
+          loc.keywords !== undefined ||
+          loc.promotionalText !== undefined ||
+          loc.whatsNew !== undefined ||
+          loc.supportUrl !== undefined ||
+          loc.marketingUrl !== undefined;
+
+        if (loc.name !== undefined) changedFields.push("name");
+        if (loc.subtitle !== undefined) changedFields.push("subtitle");
+        if (loc.privacyPolicyUrl !== undefined) changedFields.push("privacyPolicyUrl");
+        if (loc.description !== undefined) changedFields.push("description");
+        if (loc.keywords !== undefined) changedFields.push("keywords");
+        if (loc.promotionalText !== undefined) changedFields.push("promotionalText");
+        if (loc.whatsNew !== undefined) changedFields.push("whatsNew");
+        if (loc.supportUrl !== undefined) changedFields.push("supportUrl");
+        if (loc.marketingUrl !== undefined) changedFields.push("marketingUrl");
+
+        const screenshots: Record<string, AscMetadataScreenshotDiff> = {};
+        for (const [displayType, assets] of Object.entries(loc.screenshots)) {
+          screenshots[displayType] = {
+            uploaded: assets.length,
+            deleted: 0,
+            unchanged: 0,
+          };
+        }
+
+        return {
+          locale: loc.locale,
+          appInfoAction: hasInfo ? "planned" : "unchanged",
+          versionAction: hasVersion ? "planned" : "unchanged",
+          changedFields,
+          screenshots,
+        };
+      });
+
+      const screenshotsUploaded = diffs.reduce(
+        (acc, diff) =>
+          acc + Object.values(diff.screenshots).reduce((sum, item) => sum + item.uploaded, 0),
+        0,
+      );
+
+      return {
+        ok: true,
+        dryRun: true,
+        stage: "metadata",
+        status: "DRY_RUN_OK",
+        appId: credentials.appId ?? null,
+        appStoreVersionId: null,
+        appInfoId: null,
+        localesUpdated: diffs.filter((d) => d.changedFields.length > 0).length,
+        screenshotsUploaded,
+        screenshotsDeleted: 0,
+        diffs,
+      };
+    }
+
+    const appId = await resolveAppId();
+
+    const appInfosRes = await ascRequest({
+      method: "GET",
+      path: `/v1/apps/${encodeURIComponent(appId)}/appInfos?limit=20`,
+      stage: "metadata",
+    });
+    const parsedAppInfos = AscSimpleListResponseSchema.safeParse(appInfosRes.parsed);
+    if (!parsedAppInfos.success || parsedAppInfos.data.data.length === 0) {
+      throw new AscAdapterError({
+        code: "ASC_API_ERROR",
+        stage: "metadata",
+        actionRequired: "agent",
+        statusCode: appInfosRes.status,
+        message: "App Store Connect returned no appInfos for this app.",
+        nextStep: "Ensure the app has an initialized App Info record in App Store Connect.",
+      });
+    }
+    const appInfoId = parsedAppInfos.data.data[0]?.id;
+    if (appInfoId === undefined) {
+      throw new AscAdapterError({
+        code: "ASC_API_ERROR",
+        stage: "metadata",
+        actionRequired: "agent",
+        message: "Unable to resolve appInfoId from App Store Connect.",
+        nextStep: "Verify the app exists in App Store Connect.",
+      });
+    }
+
+    const versionsRes = await ascRequest({
+      method: "GET",
+      path: `/v1/apps/${encodeURIComponent(appId)}/appStoreVersions?filter[platform]=${encodeURIComponent(platform)}&limit=20`,
+      stage: "metadata",
+    });
+    const parsedVersions = AscVersionsListResponseSchema.safeParse(versionsRes.parsed);
+    if (!parsedVersions.success) {
+      throw new AscAdapterError({
+        code: "ASC_API_ERROR",
+        stage: "metadata",
+        actionRequired: "agent",
+        statusCode: versionsRes.status,
+        message: "App Store Connect appStoreVersions list returned an unexpected payload.",
+        nextStep: "Retry metadata sync.",
+      });
+    }
+
+    const editableStates = new Set([
+      "PREPARE_FOR_SUBMISSION",
+      "DEVELOPER_REJECTED",
+      "REJECTED",
+      "METADATA_REJECTED",
+      "WAITING_FOR_REVIEW",
+    ]);
+    let targetVersion =
+      options.versionString !== undefined
+        ? parsedVersions.data.data.find(
+            (v) => v.attributes?.versionString === options.versionString,
+          )
+        : (parsedVersions.data.data.find((v) =>
+            editableStates.has(v.attributes?.appStoreState ?? v.attributes?.appVersionState ?? ""),
+          ) ?? parsedVersions.data.data[0]);
+
+    if (targetVersion === undefined && options.versionString !== undefined) {
+      const createdVer = await ascRequest({
+        method: "POST",
+        path: "/v1/appStoreVersions",
+        stage: "metadata",
+        body: {
+          data: {
+            type: "appStoreVersions",
+            attributes: {
+              platform,
+              versionString: options.versionString,
+            },
+            relationships: {
+              app: { data: { type: "apps", id: appId } },
+            },
+          },
+        },
+      });
+      const parsedCreated = AscVersionResponseSchema.safeParse(createdVer.parsed);
+      if (!parsedCreated.success) {
+        throw new AscAdapterError({
+          code: "ASC_API_ERROR",
+          stage: "metadata",
+          actionRequired: "agent",
+          statusCode: createdVer.status,
+          message: "Failed to parse created appStoreVersion response.",
+          nextStep: "Verify versionString and retry.",
+        });
+      }
+      targetVersion = parsedCreated.data.data;
+    }
+
+    if (targetVersion === undefined) {
+      throw new AscAdapterError({
+        code: "ASC_API_ERROR",
+        stage: "metadata",
+        actionRequired: "agent",
+        message: `No App Store version found for platform ${platform}.`,
+        nextStep: "Pass --version-name <version> or create a version in App Store Connect.",
+      });
+    }
+    const appStoreVersionId = targetVersion.id;
+
+    const infoLocsRes = await ascRequest({
+      method: "GET",
+      path: `/v1/appInfos/${encodeURIComponent(appInfoId)}/appInfoLocalizations?limit=50`,
+      stage: "metadata",
+    });
+    const parsedInfoLocs = AscSimpleListResponseSchema.safeParse(infoLocsRes.parsed);
+    const remoteInfoLocs = new Map(
+      (parsedInfoLocs.success ? parsedInfoLocs.data.data : [])
+        .filter((item) => typeof item.attributes?.locale === "string")
+        .map((item) => [item.attributes?.locale as string, item]),
+    );
+
+    const verLocsRes = await ascRequest({
+      method: "GET",
+      path: `/v1/appStoreVersions/${encodeURIComponent(appStoreVersionId)}/appStoreVersionLocalizations?limit=50`,
+      stage: "metadata",
+    });
+    const parsedVerLocs = AscSimpleListResponseSchema.safeParse(verLocsRes.parsed);
+    const remoteVerLocs = new Map(
+      (parsedVerLocs.success ? parsedVerLocs.data.data : [])
+        .filter((item) => typeof item.attributes?.locale === "string")
+        .map((item) => [item.attributes?.locale as string, item]),
+    );
+
+    const diffs: AscMetadataLocaleDiff[] = [];
+    let localesUpdated = 0;
+    let totalScreenshotsUploaded = 0;
+    let totalScreenshotsDeleted = 0;
+
+    for (const localeMeta of options.locales) {
+      const changedFields: string[] = [];
+
+      const remoteInfo = remoteInfoLocs.get(localeMeta.locale);
+      const infoPayload: Record<string, string> = {};
+      const infoFields = [
+        ["name", localeMeta.name],
+        ["subtitle", localeMeta.subtitle],
+        ["privacyPolicyUrl", localeMeta.privacyPolicyUrl],
+      ] as const;
+
+      for (const [key, localVal] of infoFields) {
+        if (localVal !== undefined) {
+          const remoteVal = remoteInfo?.attributes?.[key];
+          if (localVal !== remoteVal) {
+            infoPayload[key] = localVal;
+            changedFields.push(key);
+          }
+        }
+      }
+
+      let appInfoAction: AscMetadataLocaleDiff["appInfoAction"] = "unchanged";
+      if (Object.keys(infoPayload).length > 0) {
+        if (remoteInfo === undefined) {
+          appInfoAction = "create";
+          await ascRequest({
+            method: "POST",
+            path: "/v1/appInfoLocalizations",
+            stage: "metadata",
+            body: {
+              data: {
+                type: "appInfoLocalizations",
+                attributes: {
+                  locale: localeMeta.locale,
+                  ...infoPayload,
+                },
+                relationships: {
+                  appInfo: { data: { type: "appInfos", id: appInfoId } },
+                },
+              },
+            },
+          });
+        } else {
+          appInfoAction = "update";
+          await ascRequest({
+            method: "PATCH",
+            path: `/v1/appInfoLocalizations/${encodeURIComponent(remoteInfo.id)}`,
+            stage: "metadata",
+            body: {
+              data: {
+                type: "appInfoLocalizations",
+                id: remoteInfo.id,
+                attributes: infoPayload,
+              },
+            },
+          });
+        }
+      }
+
+      const remoteVer = remoteVerLocs.get(localeMeta.locale);
+      const verPayload: Record<string, string> = {};
+      const verFields = [
+        ["description", localeMeta.description],
+        ["keywords", localeMeta.keywords],
+        ["promotionalText", localeMeta.promotionalText],
+        ["whatsNew", localeMeta.whatsNew],
+        ["supportUrl", localeMeta.supportUrl],
+        ["marketingUrl", localeMeta.marketingUrl],
+      ] as const;
+
+      for (const [key, localVal] of verFields) {
+        if (localVal !== undefined) {
+          const remoteVal = remoteVer?.attributes?.[key];
+          if (localVal !== remoteVal) {
+            verPayload[key] = localVal;
+            changedFields.push(key);
+          }
+        }
+      }
+
+      let versionAction: AscMetadataLocaleDiff["versionAction"] = "unchanged";
+      let verLocId = remoteVer?.id;
+      if (
+        Object.keys(verPayload).length > 0 ||
+        (verLocId === undefined && Object.keys(localeMeta.screenshots).length > 0)
+      ) {
+        if (verLocId === undefined) {
+          versionAction = "create";
+          const createdVerLoc = await ascRequest({
+            method: "POST",
+            path: "/v1/appStoreVersionLocalizations",
+            stage: "metadata",
+            body: {
+              data: {
+                type: "appStoreVersionLocalizations",
+                attributes: {
+                  locale: localeMeta.locale,
+                  ...verPayload,
+                },
+                relationships: {
+                  appStoreVersion: {
+                    data: { type: "appStoreVersions", id: appStoreVersionId },
+                  },
+                },
+              },
+            },
+          });
+          const parsedVerLoc = AscSingleDataOptionalResponseSchema.safeParse(createdVerLoc.parsed);
+          verLocId = parsedVerLoc.success ? parsedVerLoc.data.data?.id : undefined;
+        } else {
+          versionAction = "update";
+          await ascRequest({
+            method: "PATCH",
+            path: `/v1/appStoreVersionLocalizations/${encodeURIComponent(verLocId)}`,
+            stage: "metadata",
+            body: {
+              data: {
+                type: "appStoreVersionLocalizations",
+                id: verLocId,
+                attributes: verPayload,
+              },
+            },
+          });
+        }
+      }
+
+      if (appInfoAction !== "unchanged" || versionAction !== "unchanged") {
+        localesUpdated += 1;
+      }
+
+      const screenshotDiffs: Record<string, AscMetadataScreenshotDiff> = {};
+      if (verLocId !== undefined && Object.keys(localeMeta.screenshots).length > 0) {
+        const setsRes = await ascRequest({
+          method: "GET",
+          path: `/v1/appStoreVersionLocalizations/${encodeURIComponent(verLocId)}/appScreenshotSets?limit=50`,
+          stage: "metadata",
+        });
+        const parsedSets = AscSimpleListResponseSchema.safeParse(setsRes.parsed);
+        const remoteSets = new Map(
+          (parsedSets.success ? parsedSets.data.data : [])
+            .filter((item) => typeof item.attributes?.screenshotDisplayType === "string")
+            .map((item) => [item.attributes?.screenshotDisplayType as string, item.id]),
+        );
+
+        for (const [displayType, localAssets] of Object.entries(localeMeta.screenshots)) {
+          let setId = remoteSets.get(displayType);
+          if (setId === undefined) {
+            const createdSet = await ascRequest({
+              method: "POST",
+              path: "/v1/appScreenshotSets",
+              stage: "metadata",
+              body: {
+                data: {
+                  type: "appScreenshotSets",
+                  attributes: { screenshotDisplayType: displayType },
+                  relationships: {
+                    appStoreVersionLocalization: {
+                      data: { type: "appStoreVersionLocalizations", id: verLocId },
+                    },
+                  },
+                },
+              },
+            });
+            const parsedSet = AscSingleDataOptionalResponseSchema.safeParse(createdSet.parsed);
+            setId = parsedSet.success ? parsedSet.data.data?.id : undefined;
+            if (setId === undefined) {
+              throw new AscAdapterError({
+                code: "ASC_API_ERROR",
+                stage: "metadata",
+                actionRequired: "agent",
+                statusCode: createdSet.status,
+                message: `Failed to create appScreenshotSet for ${displayType}.`,
+                nextStep: "Verify displayType and retry.",
+              });
+            }
+          }
+
+          const existingShotsRes = await ascRequest({
+            method: "GET",
+            path: `/v1/appScreenshotSets/${encodeURIComponent(setId)}/appScreenshots?limit=50`,
+            stage: "metadata",
+          });
+          const parsedShots = AscSimpleListResponseSchema.safeParse(existingShotsRes.parsed);
+          const remoteShots = parsedShots.success ? parsedShots.data.data : [];
+
+          const localChecksums = new Set(localAssets.map((a) => a.info.md5));
+          const remoteByChecksum = new Map<string, string>();
+          let deleted = 0;
+          let uploaded = 0;
+          let unchanged = 0;
+
+          for (const shot of remoteShots) {
+            const checksum =
+              typeof shot.attributes?.sourceFileChecksum === "string"
+                ? shot.attributes.sourceFileChecksum
+                : undefined;
+            if (
+              checksum !== undefined &&
+              localChecksums.has(checksum) &&
+              !remoteByChecksum.has(checksum)
+            ) {
+              remoteByChecksum.set(checksum, shot.id);
+            } else {
+              await ascRequest({
+                method: "DELETE",
+                path: `/v1/appScreenshots/${encodeURIComponent(shot.id)}`,
+                stage: "metadata",
+              });
+              deleted += 1;
+              totalScreenshotsDeleted += 1;
+            }
+          }
+
+          const orderedIds: string[] = [];
+          for (const asset of localAssets) {
+            const existingId = remoteByChecksum.get(asset.info.md5);
+            if (existingId !== undefined) {
+              orderedIds.push(existingId);
+              unchanged += 1;
+              continue;
+            }
+
+            const bytes = readFileSync(asset.filePath);
+            const reserveRes = await ascRequest({
+              method: "POST",
+              path: "/v1/appScreenshots",
+              stage: "metadata",
+              body: {
+                data: {
+                  type: "appScreenshots",
+                  attributes: {
+                    fileName: asset.fileName,
+                    fileSize: bytes.byteLength,
+                  },
+                  relationships: {
+                    appScreenshotSet: {
+                      data: { type: "appScreenshotSets", id: setId },
+                    },
+                  },
+                },
+              },
+            });
+            const parsedReserve = AscAppScreenshotResponseSchema.safeParse(reserveRes.parsed);
+            if (!parsedReserve.success) {
+              throw new AscAdapterError({
+                code: "ASC_API_ERROR",
+                stage: "metadata",
+                actionRequired: "agent",
+                statusCode: reserveRes.status,
+                message:
+                  "App Store Connect POST /v1/appScreenshots returned an unexpected payload.",
+                nextStep: "Inspect screenshot asset and retry.",
+              });
+            }
+
+            const screenshotId = parsedReserve.data.data.id;
+            const uploadOperations = parsedReserve.data.data.attributes?.uploadOperations ?? [];
+            await executeUploadOperations({
+              bytes,
+              uploadOperations,
+              stage: "metadata",
+              errorMessagePrefix: `App Store Connect screenshot chunk upload failed for ${asset.fileName}`,
+              nextStep: "Retry metadata screenshot sync.",
+            });
+
+            await ascRequest({
+              method: "PATCH",
+              path: `/v1/appScreenshots/${encodeURIComponent(screenshotId)}`,
+              stage: "metadata",
+              body: {
+                data: {
+                  id: screenshotId,
+                  type: "appScreenshots",
+                  attributes: {
+                    uploaded: true,
+                    sourceFileChecksum: asset.info.md5,
+                  },
+                },
+              },
+            });
+
+            orderedIds.push(screenshotId);
+            uploaded += 1;
+            totalScreenshotsUploaded += 1;
+          }
+
+          if ((uploaded > 0 || deleted > 0) && orderedIds.length > 0) {
+            await ascRequest({
+              method: "PATCH",
+              path: `/v1/appScreenshotSets/${encodeURIComponent(setId)}/relationships/appScreenshots`,
+              stage: "metadata",
+              body: {
+                data: orderedIds.map((id) => ({ type: "appScreenshots", id })),
+              },
+            });
+          }
+
+          screenshotDiffs[displayType] = { uploaded, deleted, unchanged };
+        }
+      }
+
+      diffs.push({
+        locale: localeMeta.locale,
+        appInfoAction,
+        versionAction,
+        changedFields,
+        screenshots: screenshotDiffs,
+      });
+    }
+
+    return {
+      ok: true,
+      dryRun: false,
+      stage: "metadata",
+      status: "METADATA_SYNCED",
+      appId,
+      appStoreVersionId,
+      appInfoId,
+      localesUpdated,
+      screenshotsUploaded: totalScreenshotsUploaded,
+      screenshotsDeleted: totalScreenshotsDeleted,
+      diffs,
+    };
+  }
+
   return {
     getJwt,
     validateAuthReadiness,
     resolveAppId,
     uploadBuild,
     submitRelease,
+    syncMetadata,
     fetchStatus,
   };
 }

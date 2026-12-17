@@ -82,6 +82,7 @@ export const PlayStoreConfigSchema = z
     track: NonEmptyStringSchema.default("internal"),
     releaseStatus: PlayReleaseStatusSchema.default("completed"),
     defaultLocale: NonEmptyStringSchema.default("en-US"),
+    metadataDir: NonEmptyStringSchema.optional(),
     buildCommand: NonEmptyStringSchema.optional(),
   })
   .strict();
@@ -98,6 +99,7 @@ export const AppleStoreConfigSchema = z
     distribution: AppleDistributionSchema.default("appstore"),
     defaultLocale: NonEmptyStringSchema.default("en-US"),
     betaGroupIds: z.array(NonEmptyStringSchema).optional(),
+    metadataDir: NonEmptyStringSchema.optional(),
     buildCommand: NonEmptyStringSchema.optional(),
   })
   .strict();

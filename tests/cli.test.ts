@@ -54,6 +54,7 @@ describe("parseCliArgs", () => {
         json: true,
         dryRun: true,
         publish: true,
+        syncMetadata: false,
         force: false,
         store: "chrome,firefox",
         configPath: "./custom.json",
@@ -71,6 +72,32 @@ describe("parseCliArgs", () => {
         vncPort: undefined,
         novncPort: undefined,
         targetDir: undefined,
+      },
+    });
+
+    expect(
+      parseCliArgs(["metadata", "sync", "--stores", "play,apple", "--dry-run", "--json"]),
+    ).toMatchObject({
+      kind: "command",
+      options: {
+        command: "metadata",
+        subcommand: "sync",
+        store: "play,apple",
+        dryRun: true,
+        json: true,
+      },
+    });
+
+    expect(
+      parseCliArgs(["deploy", "--stores", "play,apple", "--sync-metadata", "--dry-run", "--json"]),
+    ).toMatchObject({
+      kind: "command",
+      options: {
+        command: "deploy",
+        store: "play,apple",
+        syncMetadata: true,
+        dryRun: true,
+        json: true,
       },
     });
 
