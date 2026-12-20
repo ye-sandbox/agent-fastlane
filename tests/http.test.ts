@@ -13,10 +13,11 @@ import {
 import { getMockAgent } from "./setup.js";
 
 describe("HTTP client utilities", () => {
-  it("clamps HTTP timeout within 5-30s bounds", () => {
+  it("clamps HTTP timeout within 5-300s bounds", () => {
     expect(clampHttpTimeout(undefined)).toBe(DEFAULT_HTTP_TIMEOUT_MS);
     expect(clampHttpTimeout(100)).toBe(MIN_HTTP_TIMEOUT_MS);
-    expect(clampHttpTimeout(90_000)).toBe(MAX_HTTP_TIMEOUT_MS);
+    expect(clampHttpTimeout(90_000)).toBe(90_000);
+    expect(clampHttpTimeout(600_000)).toBe(MAX_HTTP_TIMEOUT_MS);
     expect(clampHttpTimeout(12_500)).toBe(12_500);
   });
 
