@@ -22,7 +22,7 @@ import {
 export const PLAY_API_BASE_URL = "https://androidpublisher.googleapis.com";
 export const PLAY_OAUTH_SCOPE = "https://www.googleapis.com/auth/androidpublisher";
 export const PLAY_DEFAULT_LOCALE = "en-US";
-export const PLAY_UPLOAD_MIN_TIMEOUT_MS = 30_000;
+export const PLAY_UPLOAD_MIN_TIMEOUT_MS = 300_000;
 
 export type PlayLifecycleStage = "config" | "metadata" | "upload" | "publish" | "status";
 

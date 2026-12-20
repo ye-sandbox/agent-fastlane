@@ -1,7 +1,7 @@
 import { scrubString } from "../envelope.js";
 
 export const MIN_HTTP_TIMEOUT_MS = 5_000;
-export const MAX_HTTP_TIMEOUT_MS = 30_000;
+export const MAX_HTTP_TIMEOUT_MS = 300_000;
 export const DEFAULT_HTTP_TIMEOUT_MS = 10_000;
 export const DEFAULT_MAX_ATTEMPTS = 3;
 export const DEFAULT_BASE_DELAY_MS = 250;
